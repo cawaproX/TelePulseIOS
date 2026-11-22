@@ -1,0 +1,23 @@
+[project]
+name = "telepulse-ai"
+version = "1.0.0"
+description = "TelePulse AI — Telegram + Gemini для iOS"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "flet>=0.27.6",
+  "telethon>=1.38.0",
+  "certifi>=2024.8.30",
+]
+
+[tool.flet]
+org = "com.telepulse"
+product = "TelePulse AI"
+company = "TelePulse"
+copyright = "Copyright (C) 2026 TelePulse"
+
+[tool.flet.ios.info]
+NSPhotoLibraryUsageDescription = "Доступ к медиатеке для отправки фото, видео и выбора обоев."
+NSPhotoLibraryAddUsageDescription = "Доступ для сохранения изображений из чатов."
+NSMicrophoneUsageDescription = "Доступ к микрофону для голосовых сообщений."
+NSCameraUsageDescription = "Доступ к камере для съёмки фото и видео."

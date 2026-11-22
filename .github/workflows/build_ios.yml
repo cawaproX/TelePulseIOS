@@ -1,0 +1,54 @@
+name: Build TelePulse iOS
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-ipa:
+    runs-on: macos-15
+    steps:
+      - name: Скачивание кода
+        uses: actions/checkout@v4
+
+      - name: Установка Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Установка Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+
+      - name: Установка Flet
+        run: |
+          pip install --upgrade pip
+          pip install "flet[all]"
+
+      - name: Сборка iOS-приложения (unsigned)
+        run: |
+          flet build ipa --flutter-build-args=--no-codesign -v || true
+          APP_PATH=$(find build -name "*.app" -path "*Applications*" | head -n 1)
+          if [ -z "$APP_PATH" ] && [ -d "build/flutter" ]; then
+            cd build/flutter
+            flutter build ios --release --no-codesign
+            cd ../..
+            APP_PATH=$(find build -name "*.app" -path "*iphoneos*" | head -n 1)
+          fi
+          echo "Found app: $APP_PATH"
+          test -n "$APP_PATH"
+          echo "APP_PATH=$APP_PATH" >> $GITHUB_ENV
+
+      - name: Упаковка в .ipa для AltStore / SideStore
+        run: |
+          mkdir -p Payload
+          cp -r "$APP_PATH" Payload/
+          zip -qq -r -9 TelePulseAI.ipa Payload
+
+      - name: Загрузка готового TelePulseAI.ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: TelePulseAI-iOS
+          path: TelePulseAI.ipa
