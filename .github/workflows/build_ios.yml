@@ -17,11 +17,6 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Установка Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: "stable"
-
       - name: Установка Flet
         run: |
           pip install --upgrade pip
@@ -29,7 +24,7 @@ jobs:
 
       - name: Сборка iOS-приложения (unsigned)
         run: |
-          flet build ipa --flutter-build-args=--no-codesign -v || true
+          yes | flet build ipa --yes --flutter-build-args=--no-codesign -v || true
           APP_PATH=$(find build -name "*.app" -path "*Applications*" | head -n 1)
           if [ -z "$APP_PATH" ] && [ -d "build/flutter" ]; then
             cd build/flutter
