@@ -17,30 +17,39 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Установка Flet
+      - name: Установка Flutter 3.29.2
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.29.2"
+          channel: "stable"
+
+      - name: Установка Flet 0.28.3
         run: |
           pip install --upgrade pip
-          pip install "flet[all]"
+          pip install "flet[all]==0.28.3"
 
       - name: Сборка iOS-приложения (unsigned)
         run: |
-          yes | flet build ipa --yes --flutter-build-args=--no-codesign -v || true
-          APP_PATH=$(find build -name "*.app" -path "*Applications*" | head -n 1)
+          yes | flet build ipa --flutter-build-args=--no-codesign -v || true
+          APP_PATH=$(find build -name "*.app" \( -path "*Applications*" -o -path "*iphoneos*" \) | head -n 1)
           if [ -z "$APP_PATH" ] && [ -d "build/flutter" ]; then
+            FLUTTER_BIN=$(ls -d "$HOME"/flutter/*/bin/flutter 2>/dev/null | head -n 1)
+            FLUTTER_BIN=${FLUTTER_BIN:-$(command -v flutter)}
             cd build/flutter
-            flutter build ios --release --no-codesign
+            "$FLUTTER_BIN" build ios --release --no-codesign
             cd ../..
-            APP_PATH=$(find build -name "*.app" -path "*iphoneos*" | head -n 1)
+            APP_PATH=$(find build -name "*.app" \( -path "*Applications*" -o -path "*iphoneos*" \) | head -n 1)
           fi
           echo "Found app: $APP_PATH"
           test -n "$APP_PATH"
-          echo "APP_PATH=$APP_PATH" >> $GITHUB_ENV
+          echo "APP_PATH=$APP_PATH" >> "$GITHUB_ENV"
 
-      - name: Упаковка в .ipa для AltStore / SideStore
+      - name: Упаковка в .ipa для AltStore
         run: |
+          rm -rf Payload TelePulseAI.ipa
           mkdir -p Payload
-          cp -r "$APP_PATH" Payload/
-          zip -qq -r -9 TelePulseAI.ipa Payload
+          cp -a "$APP_PATH" Payload/
+          zip -y -qq -r -9 TelePulseAI.ipa Payload
 
       - name: Загрузка готового TelePulseAI.ipa
         uses: actions/upload-artifact@v4
