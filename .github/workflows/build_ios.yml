@@ -23,23 +23,16 @@ jobs:
           flutter-version: "3.29.2"
           channel: "stable"
 
-      - name: Установка Flet 0.28.3
+      - name: Установка Flet и Telethon
         run: |
           pip install --upgrade pip
-          pip install "flet[all]==0.28.3"
+          pip install "flet[all]==0.28.3" "telethon>=1.38.0" "certifi>=2024.8.30"
 
       - name: Сборка iOS-приложения (unsigned)
         run: |
-          yes | flet build ipa --flutter-build-args=--no-codesign -v || true
+          set -e
+          yes | flet build ipa --flutter-build-args=--no-codesign -v
           APP_PATH=$(find build -name "*.app" \( -path "*Applications*" -o -path "*iphoneos*" \) | head -n 1)
-          if [ -z "$APP_PATH" ] && [ -d "build/flutter" ]; then
-            FLUTTER_BIN=$(ls -d "$HOME"/flutter/*/bin/flutter 2>/dev/null | head -n 1)
-            FLUTTER_BIN=${FLUTTER_BIN:-$(command -v flutter)}
-            cd build/flutter
-            "$FLUTTER_BIN" build ios --release --no-codesign
-            cd ../..
-            APP_PATH=$(find build -name "*.app" \( -path "*Applications*" -o -path "*iphoneos*" \) | head -n 1)
-          fi
           echo "Found app: $APP_PATH"
           test -n "$APP_PATH"
           echo "APP_PATH=$APP_PATH" >> "$GITHUB_ENV"
