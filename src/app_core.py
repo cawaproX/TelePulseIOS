@@ -2410,20 +2410,45 @@ if "main" in globals():
 
             _tp_reg_hook(_on_rt_event)
 
-        # Автоматически убираем старую плашку QR-вход из overlay после входа
+        # Рекурсивный поиск и блокировка плашки QR-вход в page.overlay
+        def _is_qr_control(ctrl, depth=0):
+            if ctrl is None or depth > 6:
+                return False
+            val = str(getattr(ctrl, "value", "") or "")
+            txt = str(getattr(ctrl, "text", "") or "")
+            ico = str(getattr(ctrl, "icon", "") or "")
+            if "QR-вход" in val or "QR-вход" in txt or "qr_code" in ico.lower():
+                return True
+            inner = getattr(ctrl, "content", None)
+            if inner is not None and _is_qr_control(inner, depth + 1):
+                return True
+            children = getattr(ctrl, "controls", None)
+            if children:
+                for ch in children:
+                    if _is_qr_control(ch, depth + 1):
+                        return True
+            return False
+
         def _purge_qr_pill():
             removed = False
             for _ov in list(page.overlay):
-                if "QR-вход" in repr(_ov):
+                if _is_qr_control(_ov):
                     page.overlay.remove(_ov)
                     removed = True
             if removed:
                 page.update()
 
+        _orig_ov_append = page.overlay.append
+        def _guarded_ov_append(item):
+            if _is_qr_control(item):
+                return
+            _orig_ov_append(item)
+
+        page.overlay.append = _guarded_ov_append
         _purge_qr_pill()
 
         async def _purge_qr_watcher():
-            for _ in range(15):
+            for _ in range(30):
                 _purge_qr_pill()
                 await asyncio.sleep(0.5)
 
