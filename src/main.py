@@ -3,10 +3,10 @@ import inspect
 import os
 import traceback
 import flet as ft
+from qr_auth import install_session_tracker, attach_qr_login_overlay, SESSION_STATE
 
 
 def _install_flet_028_compat():
-    # 1. Мост для Padding, Margin, BorderRadius, Border (Flet 1.0 -> Flet 0.28.3)
     pairs = [
         ("Padding", "padding", ["only", "all", "symmetric"]),
         ("Margin", "margin", ["only", "all", "symmetric"]),
@@ -29,7 +29,6 @@ def _install_flet_028_compat():
                 except Exception:
                     pass
 
-    # 2. Мост для ft.Alignment.CENTER / TOP_LEFT / ... -> ft.alignment.center / top_left
     align_cls = getattr(ft, "Alignment", None)
     align_mod = getattr(ft, "alignment", None)
     if align_cls is not None and align_mod is not None:
@@ -44,11 +43,9 @@ def _install_flet_028_compat():
                     except Exception:
                         pass
 
-    # 0. Алиас ft.run -> ft.app для Flet 0.28.3
     if not hasattr(ft, "run"):
         setattr(ft, "run", ft.app)
 
-    # 3. Переименованные классы/перечисления между Flet 0.28.3 и Flet 1.0
     aliases = [
         ("BoxFit", "ImageFit"),
         ("ControlState", "MaterialState"),
@@ -61,6 +58,25 @@ def _install_flet_028_compat():
                 setattr(ft, new_name, getattr(ft, old_name))
             except Exception:
                 pass
+
+
+def _install_telethon_tracker():
+    try:
+        from telethon import TelegramClient
+        if getattr(TelegramClient, "_tp_patched", False):
+            return
+        orig_init = TelegramClient.__init__
+
+        def _wrapped_init(self, session, *args, **kwargs):
+            if isinstance(session, str):
+                SESSION_STATE["session_path"] = session
+            SESSION_STATE["client"] = self
+            return orig_init(self, session, *args, **kwargs)
+
+        TelegramClient.__init__ = _wrapped_init
+        TelegramClient._tp_patched = True
+    except Exception:
+        pass
 
 
 def _audit_all_flet_calls(app_path: str) -> list[str]:
@@ -96,7 +112,9 @@ def _audit_all_flet_calls(app_path: str) -> list[str]:
 
 
 async def _boot(page: ft.Page):
+    install_session_tracker()
     _install_flet_028_compat()
+    _install_telethon_tracker()
 
     app_core_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "app_core.py")
     if os.path.exists(app_core_path):
@@ -140,12 +158,18 @@ async def _boot(page: ft.Page):
         if not target:
             raise RuntimeError("Функция main(page) не найдена в app_core.py")
 
-        if inspect.iscoroutinefunction(target):
-            await target(page)
-        else:
-            res = target(page)
-            if inspect.isawaitable(res):
-                await res
+        async def _launch_core():
+            page.clean()
+            page.overlay.clear()
+            if inspect.iscoroutinefunction(target):
+                await target(page)
+            else:
+                res = target(page)
+                if inspect.isawaitable(res):
+                    await res
+            attach_qr_login_overlay(page, _launch_core)
+
+        await _launch_core()
     except Exception:
         page.bgcolor = "#111111"
         page.scroll = ft.ScrollMode.AUTO
