@@ -1,6 +1,6 @@
 {
-  "version": "1.0.3",
-  "notes": "Switch OTA fetcher to uncached GitHub Contents API",
+  "version": "1.0.5",
+  "notes": "Исправлен запуск чатов, автоскрытие QR и API без кэша",
   "files": [
     "app_core.py",
     "qr_auth.py",
