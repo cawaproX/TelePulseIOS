@@ -1,6 +1,6 @@
 {
-  "version": "1.0.2",
-  "notes": "Fix event loop inside app_core.py for OTA and auto-hide QR pill",
+  "version": "1.0.3",
+  "notes": "Switch OTA fetcher to uncached GitHub Contents API",
   "files": [
     "app_core.py",
     "qr_auth.py",

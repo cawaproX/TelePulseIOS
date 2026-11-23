@@ -57,9 +57,14 @@ def _raw_url(rel_path: str) -> str:
 
 
 def _fetch_bytes(rel_path: str) -> bytes:
+    api_url = f"https://api.github.com/repos/{REPO_SLUG}/contents/{rel_path}?ref={BRANCH}"
     req = urllib.request.Request(
-        _raw_url(rel_path),
-        headers={"User-Agent": "TelePulse-OTA/1.0", "Cache-Control": "no-cache"},
+        api_url,
+        headers={
+            "User-Agent": "TelePulse-OTA/1.0",
+            "Accept": "application/vnd.github.v3.raw",
+            "Cache-Control": "no-cache",
+        },
     )
     with urllib.request.urlopen(req, timeout=20, context=_ssl_ctx()) as resp:
         return resp.read()
