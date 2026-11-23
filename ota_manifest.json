@@ -1,6 +1,6 @@
 {
-  "version": "1.0.8",
-  "notes": "Add VoidLuv /v1 model browser (all 63 models + token rates) and token spend tracker",
+  "version": "1.0.9",
+  "notes": "Fix UnboundLocalError for load_cfg and save_cfg in app_core.py",
   "files": [
     "app_core.py",
     "qr_auth.py",
