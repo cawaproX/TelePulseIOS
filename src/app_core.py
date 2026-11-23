@@ -185,7 +185,7 @@ def make_avatar(eid, title, size=48):
     init = "".join([w[0] for w in (title or "?").split()[:2]]).upper() or "?"
     col = AVATAR_COLORS[int(hashlib.md5(str(eid).encode()).hexdigest(), 16) % len(AVATAR_COLORS)]
     inner = img(p, w=size, h=size, r=size // 2, cover=True) if (os.path.exists(p) and os.path.getsize(p) > 0) else txt(init, size=max(13, size // 3), weight=ft.FontWeight.BOLD)
-    kw = {"width": size, "height": size, "border_radius": size // 2, "bgcolor": col, "alignment": ft.Alignment.CENTER, "content": inner}
+    kw = {"width": size, "height": size, "border_radius": size // 2, "bgcolor": col, "alignment": ft.alignment.center, "content": inner}
     if CLIP_AA is not None: kw["clip_behavior"] = CLIP_AA
     return ft.Container(**kw)
 
@@ -518,7 +518,7 @@ async def main(page: ft.Page):
         upd()
 
     # --- Модальный просмотрщик изображений на весь экран ---
-    viewer_img_slot = ft.Container(expand=True, alignment=ft.Alignment.CENTER)
+    viewer_img_slot = ft.Container(expand=True, alignment=ft.alignment.center)
     viewer_overlay = ft.Container(
         visible=False, left=0, right=0, top=0, bottom=0, bgcolor="#f0000000", padding=16,
         content=ft.Column(
@@ -611,7 +611,7 @@ async def main(page: ft.Page):
     hdr_cp_btn = ft.Container(padding=pad(9, 5, 9, 5), border_radius=14, bgcolor=BG_INPUT, content=hdr_cp_t, on_click=lambda e: open_screen("ai"))
 
     msg_input = ft.TextField(hint_text="Сообщение...", expand=True, height=40, text_size=14, bgcolor=BG_INPUT, color=TEXT_MAIN, border_color="transparent", border_radius=20, content_padding=pad(14, 8, 14, 8))
-    ai_draft_btn = ft.Container(width=36, height=36, border_radius=18, bgcolor="#4a1936", alignment=ft.Alignment.CENTER, visible=state["ai_mode"] != "off", content=txt("✨", size=15))
+    ai_draft_btn = ft.Container(width=36, height=36, border_radius=18, bgcolor="#4a1936", alignment=ft.alignment.center, visible=state["ai_mode"] != "off", content=txt("✨", size=15))
     attach_preview = ft.Container(visible=False, padding=pad(12, 8, 12, 8), bgcolor=BG_SURFACE, border=brd())
 
     st_tabs_row = ft.Row(scroll=ft.ScrollMode.AUTO, spacing=6)
@@ -830,7 +830,7 @@ async def main(page: ft.Page):
         for d in docs[:40]:
             cp = sticker_path(d.id)
             inner = img(cp, w=60, h=60, contain=True) if (os.path.exists(cp) and os.path.getsize(cp) > 0) else txt(sticker_emoji(d), size=30)
-            tile = ft.Container(width=68, height=68, border_radius=10, bgcolor=BG_SURFACE, alignment=ft.Alignment.CENTER, on_click=lambda e, doc=d: asyncio.create_task(send_sticker(doc)), content=inner)
+            tile = ft.Container(width=68, height=68, border_radius=10, bgcolor=BG_SURFACE, alignment=ft.alignment.center, on_click=lambda e, doc=d: asyncio.create_task(send_sticker(doc)), content=inner)
             st_grid_wrap.controls.append(tile)
             if not (os.path.exists(cp) and os.path.getsize(cp) > 0): pend.append((d, tile))
         upd()
@@ -963,9 +963,9 @@ async def main(page: ft.Page):
                     if os.path.exists(p) and state["chat_seq"] == seq:
                         add_tr("rx", os.path.getsize(p))
                         sz = (190, 190, 95) if kind == "video_note" else (235, 155, 12)
-                        slot.content = ft.Stack(width=sz[0], height=sz[1], alignment=ft.Alignment.CENTER, controls=[
+                        slot.content = ft.Stack(width=sz[0], height=sz[1], alignment=ft.alignment.center, controls=[
                             img(p, w=sz[0], h=sz[1], r=sz[2], cover=True),
-                            ft.Container(width=42, height=42, border_radius=21, bgcolor="#80000000", alignment=ft.Alignment.CENTER, content=txt("▶", size=18)),
+                            ft.Container(width=42, height=42, border_radius=21, bgcolor="#80000000", alignment=ft.alignment.center, content=txt("▶", size=18)),
                         ])
                         upd()
             except Exception:
@@ -1016,7 +1016,7 @@ async def main(page: ft.Page):
         # Стикер
         if m.sticker and m.document:
             cp = sticker_path(m.document.id)
-            st_slot = ft.Container(width=150, height=150, alignment=ft.Alignment.CENTER, on_click=tog_menu, content=img(cp, w=145, h=145, contain=True) if (os.path.exists(cp) and os.path.getsize(cp) > 0) else txt(sticker_emoji(m.document), size=62))
+            st_slot = ft.Container(width=150, height=150, alignment=ft.alignment.center, on_click=tog_menu, content=img(cp, w=145, h=145, contain=True) if (os.path.exists(cp) and os.path.getsize(cp) > 0) else txt(sticker_emoji(m.document), size=62))
             if not (os.path.exists(cp) and os.path.getsize(cp) > 0): pend.append((m, st_slot, "sticker"))
             return ft.Row(alignment=ft.MainAxisAlignment.END if io else ft.MainAxisAlignment.START, controls=[
                 ft.Column(spacing=4, horizontal_alignment=ft.CrossAxisAlignment.END if io else ft.CrossAxisAlignment.START, controls=[
@@ -1028,10 +1028,10 @@ async def main(page: ft.Page):
         if m.video_note:
             dur = fmt_dur(getattr(m.file, "duration", 0))
             tp = os.path.join(CACHE_DIR, f"t_{cid}_{m.id}.jpg")
-            cs = ft.Container(width=190, height=190, border_radius=95, bgcolor=BG_SURFACE, alignment=ft.Alignment.CENTER, on_click=tog_menu, content=txt(f"🎥 {dur}", size=14))
+            cs = ft.Container(width=190, height=190, border_radius=95, bgcolor=BG_SURFACE, alignment=ft.alignment.center, on_click=tog_menu, content=txt(f"🎥 {dur}", size=14))
             if CLIP_AA is not None: cs.clip_behavior = CLIP_AA
             if os.path.exists(tp) and os.path.getsize(tp) > 0:
-                cs.content = ft.Stack(width=190, height=190, alignment=ft.Alignment.CENTER, controls=[img(tp, w=190, h=190, r=95, cover=True), ft.Container(width=42, height=42, border_radius=21, bgcolor="#80000000", alignment=ft.Alignment.CENTER, content=txt("▶", size=18))])
+                cs.content = ft.Stack(width=190, height=190, alignment=ft.alignment.center, controls=[img(tp, w=190, h=190, r=95, cover=True), ft.Container(width=42, height=42, border_radius=21, bgcolor="#80000000", alignment=ft.alignment.center, content=txt("▶", size=18))])
             else:
                 pend.append((m, cs, "video_note"))
             ctr = db_get_tr(cid, m.id)
@@ -1068,22 +1068,22 @@ async def main(page: ft.Page):
             trb = ft.Container(visible=bool(ctr), padding=pad(8, 5, 8, 5), border_radius=8, bgcolor="#26000000" if io else "#121214", content=trl)
             state["tr_slots"][m.id] = (trb, trl)
             parts.append(ft.Row(spacing=8, tight=True, controls=[
-                ft.Container(width=34, height=34, border_radius=17, bgcolor="#ffffff" if io else ACCENT, alignment=ft.Alignment.CENTER, content=txt("🎤", size=14)),
+                ft.Container(width=34, height=34, border_radius=17, bgcolor="#ffffff" if io else ACCENT, alignment=ft.alignment.center, content=txt("🎤", size=14)),
                 ft.Column(spacing=1, controls=[txt("▁▃▆▄█▆▃▅▂▆▄", size=11, color="#ffffff" if io else ACCENT_SOFT), txt(f"Голосовое • {dur}", size=11, color=sub_c)]),
                 ft.Container(padding=pad(8, 5, 8, 5), border_radius=10, bgcolor="#30ffffff" if io else "#4a1936", on_click=lambda e: asyncio.create_task(transcribe_ui(cid, m, trb, trl, "voice")), content=txt("Aa", size=11, color="#ffffff" if io else ACCENT_SOFT, weight=ft.FontWeight.BOLD)),
             ]))
             parts.append(trb)
         elif m.photo:
             ip = os.path.join(CACHE_DIR, f"m_{cid}_{m.id}.jpg")
-            ps = ft.Container(border_radius=12, bgcolor=BG_BAR, on_click=lambda e: asyncio.create_task(open_media_msg(m)), content=img(ip, w=235, r=12) if (os.path.exists(ip) and os.path.getsize(ip) > 0) else ft.Container(width=200, height=110, alignment=ft.Alignment.CENTER, content=txt("🖼 Фото...", size=12, color=TEXT_SUB)))
+            ps = ft.Container(border_radius=12, bgcolor=BG_BAR, on_click=lambda e: asyncio.create_task(open_media_msg(m)), content=img(ip, w=235, r=12) if (os.path.exists(ip) and os.path.getsize(ip) > 0) else ft.Container(width=200, height=110, alignment=ft.alignment.center, content=txt("🖼 Фото...", size=12, color=TEXT_SUB)))
             if not (os.path.exists(ip) and os.path.getsize(ip) > 0): pend.append((m, ps, "photo"))
             parts.append(ps)
         elif m.video:
             dur, sz = fmt_dur(getattr(m.file, "duration", 0)), fmt_size(getattr(m.file, "size", 0))
             tp = os.path.join(CACHE_DIR, f"t_{cid}_{m.id}.jpg")
-            vs = ft.Container(width=235, height=155, border_radius=12, bgcolor=BG_BAR, alignment=ft.Alignment.CENTER, content=txt(f"🎬 Видео {dur}", size=12))
+            vs = ft.Container(width=235, height=155, border_radius=12, bgcolor=BG_BAR, alignment=ft.alignment.center, content=txt(f"🎬 Видео {dur}", size=12))
             if os.path.exists(tp) and os.path.getsize(tp) > 0:
-                vs.content = ft.Stack(width=235, height=155, alignment=ft.Alignment.CENTER, controls=[img(tp, w=235, h=155, r=12, cover=True), ft.Container(width=42, height=42, border_radius=21, bgcolor="#80000000", alignment=ft.Alignment.CENTER, content=txt("▶", size=18))])
+                vs.content = ft.Stack(width=235, height=155, alignment=ft.alignment.center, controls=[img(tp, w=235, h=155, r=12, cover=True), ft.Container(width=42, height=42, border_radius=21, bgcolor="#80000000", alignment=ft.alignment.center, content=txt("▶", size=18))])
             else:
                 pend.append((m, vs, "video"))
             parts.extend([vs, txt(f"🎬 Видео • {dur} {sz}", size=11, color=sub_c)])
@@ -1247,7 +1247,7 @@ async def main(page: ft.Page):
                         if not os.path.exists(tp):
                             try: await state["tg"].download_media(m, file=tp, thumb=-1)
                             except Exception: pass
-                        g.controls.append(ft.Container(width=105, height=105, border_radius=8, bgcolor=BG_SURFACE, alignment=ft.Alignment.CENTER, on_click=lambda e, msg=m: asyncio.create_task(open_media_msg(msg)), content=img(tp, w=105, h=105, r=8, cover=True) if (os.path.exists(tp) and os.path.getsize(tp) > 0) else txt("🖼", size=22)))
+                        g.controls.append(ft.Container(width=105, height=105, border_radius=8, bgcolor=BG_SURFACE, alignment=ft.alignment.center, on_click=lambda e, msg=m: asyncio.create_task(open_media_msg(msg)), content=img(tp, w=105, h=105, r=8, cover=True) if (os.path.exists(tp) and os.path.getsize(tp) > 0) else txt("🖼", size=22)))
                     prof_tab_body.controls.append(g)
                 elif key == "links":
                     for m in ms:
@@ -1345,7 +1345,7 @@ async def main(page: ft.Page):
                 chats_col.controls.append(ft.Container(
                     padding=pad(12, 8, 12, 8), on_click=lambda e: (state.__setitem__("showing_archive", True), render_dialogs("")),
                     content=ft.Row(spacing=12, controls=[
-                        ft.Container(width=50, height=50, border_radius=25, bgcolor="#3b82f6", alignment=ft.Alignment.CENTER, content=txt("📥", size=22)),
+                        ft.Container(width=50, height=50, border_radius=25, bgcolor="#3b82f6", alignment=ft.alignment.center, content=txt("📥", size=22)),
                         ft.Column(expand=True, spacing=2, controls=[txt("Архив чатов", size=15, weight=ft.FontWeight.BOLD), txt(names, size=13, color=TEXT_SUB, lines=1)]),
                         ft.Container(padding=pad(8, 3, 8, 3), border_radius=12, bgcolor="#3a3a3c", content=txt(str(cnt), size=11, weight=ft.FontWeight.BOLD)),
                     ]),
@@ -1417,7 +1417,7 @@ async def main(page: ft.Page):
     def build_ai_screen():
         def sub_pill(k, label):
             act = state["ai_subtab"] == k
-            return ft.Container(expand=True, padding=pad(8, 8, 8, 8), border_radius=12, bgcolor=ACCENT if act else BG_SURFACE, alignment=ft.Alignment.CENTER, on_click=lambda e: (state.__setitem__("ai_subtab", k), open_screen("ai")), content=txt(label, size=12, weight=ft.FontWeight.BOLD))
+            return ft.Container(expand=True, padding=pad(8, 8, 8, 8), border_radius=12, bgcolor=ACCENT if act else BG_SURFACE, alignment=ft.alignment.center, on_click=lambda e: (state.__setitem__("ai_subtab", k), open_screen("ai")), content=txt(label, size=12, weight=ft.FontWeight.BOLD))
 
         if state["ai_subtab"] == "report":
             async def run_rep(e):
@@ -1437,7 +1437,7 @@ async def main(page: ft.Page):
             body = ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=10, controls=[
                 txt(f"Чат: {state['ctitle'] or 'не выбран'}", size=13, color=ACCENT_SOFT, weight=ft.FontWeight.BOLD),
                 ai_report_prompt,
-                ft.Container(padding=pad(12, 10, 12, 10), border_radius=12, bgcolor=ACCENT, alignment=ft.Alignment.CENTER, on_click=run_rep, content=txt("✨ Сделать ИИ-отчёт", size=13, weight=ft.FontWeight.BOLD)),
+                ft.Container(padding=pad(12, 10, 12, 10), border_radius=12, bgcolor=ACCENT, alignment=ft.alignment.center, on_click=run_rep, content=txt("✨ Сделать ИИ-отчёт", size=13, weight=ft.FontWeight.BOLD)),
                 ft.Container(padding=12, border_radius=12, bgcolor=BG_SURFACE, content=ai_report_out),
             ])
         else:
@@ -1517,10 +1517,10 @@ async def main(page: ft.Page):
             af_field = ft.TextField(label="Текст AFK-ответа", value=state["afk_txt"], multiline=True, min_lines=2, text_size=12, bgcolor=BG_APP, color=TEXT_MAIN, border_color=BORDER_DIM, border_radius=10)
 
             def m_btn(k, lbl, col):
-                return ft.Container(expand=True, padding=pad(6, 9, 6, 9), border_radius=10, bgcolor=col if state["ai_mode"] == k else BG_SURFACE, alignment=ft.Alignment.CENTER, on_click=lambda e: (state.__setitem__("ai_mode", k), persist(), sync_mode_pills(), open_screen("ai")), content=txt(lbl, size=12, weight=ft.FontWeight.BOLD))
+                return ft.Container(expand=True, padding=pad(6, 9, 6, 9), border_radius=10, bgcolor=col if state["ai_mode"] == k else BG_SURFACE, alignment=ft.alignment.center, on_click=lambda e: (state.__setitem__("ai_mode", k), persist(), sync_mode_pills(), open_screen("ai")), content=txt(lbl, size=12, weight=ft.FontWeight.BOLD))
 
             def sc_btn(k, lbl):
-                return ft.Container(expand=True, padding=pad(6, 8, 6, 8), border_radius=10, bgcolor=ACCENT if state["ai_scope"] == k else BG_SURFACE, alignment=ft.Alignment.CENTER, on_click=lambda e: (state.__setitem__("ai_scope", k), persist(), sync_mode_pills(), open_screen("ai")), content=txt(lbl, size=11, weight=ft.FontWeight.BOLD))
+                return ft.Container(expand=True, padding=pad(6, 8, 6, 8), border_radius=10, bgcolor=ACCENT if state["ai_scope"] == k else BG_SURFACE, alignment=ft.alignment.center, on_click=lambda e: (state.__setitem__("ai_scope", k), persist(), sync_mode_pills(), open_screen("ai")), content=txt(lbl, size=11, weight=ft.FontWeight.BOLD))
 
             tgt_rows = []
             if state["ai_scope"] == "selected":
@@ -1541,10 +1541,10 @@ async def main(page: ft.Page):
                     *([
                         cl_lbl,
                         ft.Slider(min=50, max=1000, divisions=19, value=state["chat_learn_n"], active_color=ACCENT, on_change=lambda e: (state.__setitem__("chat_learn_n", int(round(e.control.value / 50) * 50)), setattr(cl_lbl, "value", f"Сообщений этого чата для анализа: {state['chat_learn_n']}"), persist(), upd())),
-                        ft.Container(padding=pad(10, 9, 10, 9), border_radius=10, bgcolor=ACCENT, alignment=ft.Alignment.CENTER, on_click=learn_chat, content=txt("🔍 Изучить общение только в этом чате", size=12, weight=ft.FontWeight.BOLD)),
+                        ft.Container(padding=pad(10, 9, 10, 9), border_radius=10, bgcolor=ACCENT, alignment=ft.alignment.center, on_click=learn_chat, content=txt("🔍 Изучить общение только в этом чате", size=12, weight=ft.FontWeight.BOLD)),
                         cl_st, cp_field,
                         ft.Row(spacing=6, controls=[
-                            ft.Container(expand=True, padding=pad(8, 7, 8, 7), border_radius=10, bgcolor=BG_INPUT, alignment=ft.Alignment.CENTER, on_click=lambda e: (state["chat_prompts"].__setitem__(str(cid), (cp_field.value or "").strip()), persist(), sync_mode_pills(), toast("Сохранено", "#4ade80")), content=txt("💾 Сохранить", size=12)),
+                            ft.Container(expand=True, padding=pad(8, 7, 8, 7), border_radius=10, bgcolor=BG_INPUT, alignment=ft.alignment.center, on_click=lambda e: (state["chat_prompts"].__setitem__(str(cid), (cp_field.value or "").strip()), persist(), sync_mode_pills(), toast("Сохранено", "#4ade80")), content=txt("💾 Сохранить", size=12)),
                             ft.Container(padding=pad(10, 7, 10, 7), border_radius=10, bgcolor="#4c1d24", on_click=lambda e: (state["chat_prompts"].pop(str(cid), None), persist(), sync_mode_pills(), open_screen("ai")), content=txt("🗑", size=12)),
                         ]),
                     ] if cid is not None else [txt("Открой любой чат во вкладке Чаты, чтобы изучить его.", size=12, color=TEXT_SUB)]),
@@ -1566,18 +1566,18 @@ async def main(page: ft.Page):
                     ft.Container(padding=pad(10, 7, 10, 7), border_radius=10, bgcolor="#523611" if state["afk_on"] else BG_INPUT, on_click=lambda e: (state.__setitem__("afk_on", not state["afk_on"]), persist(), open_screen("ai")), content=txt(f"⏰ Автоответ при молчании (AFK): {'ВКЛ' if state['afk_on'] else 'ВЫКЛ'}", size=12, weight=ft.FontWeight.BOLD)),
                     af_lbl, ft.Slider(min=1, max=60, divisions=59, value=state["afk_min"], active_color="#d97706", on_change=lambda e: (state.__setitem__("afk_min", int(round(e.control.value))), setattr(af_lbl, "value", f"AFK-таймер: {state['afk_min']} мин"), persist(), upd())),
                     af_field,
-                    ft.Container(padding=pad(10, 7, 10, 7), border_radius=10, bgcolor=BG_INPUT, alignment=ft.Alignment.CENTER, on_click=lambda e: (state.__setitem__("afk_txt", (af_field.value or "").strip()), persist(), toast("AFK текст сохранён", "#4ade80")), content=txt("💾 Сохранить AFK", size=12)),
+                    ft.Container(padding=pad(10, 7, 10, 7), border_radius=10, bgcolor=BG_INPUT, alignment=ft.alignment.center, on_click=lambda e: (state.__setitem__("afk_txt", (af_field.value or "").strip()), persist(), toast("AFK текст сохранён", "#4ade80")), content=txt("💾 Сохранить AFK", size=12)),
                 ])),
                 # Общие стили
                 ft.Container(padding=12, border_radius=14, bgcolor=BG_SURFACE, content=ft.Column(spacing=7, controls=[
                     txt("Стили общения:", size=13, weight=ft.FontWeight.BOLD),
                     ft.Row(wrap=True, spacing=6, run_spacing=6, controls=st_chips),
-                    *([ns_name, ns_prompt, ft.Container(padding=pad(10, 8, 10, 8), border_radius=10, bgcolor=ACCENT, alignment=ft.Alignment.CENTER, on_click=lambda e: (state["styles"].append({"id": f"c_{int(time.time())}", "name": (ns_name.value or "Стиль").strip(), "prompt": (ns_prompt.value or "").strip()}), state.__setitem__("active_style", state["styles"][-1]["id"]), state.__setitem__("adding_style", False), persist(), open_screen("ai")), content=txt("Создать стиль", size=12, weight=ft.FontWeight.BOLD))] if state["adding_style"] else []),
+                    *([ns_name, ns_prompt, ft.Container(padding=pad(10, 8, 10, 8), border_radius=10, bgcolor=ACCENT, alignment=ft.alignment.center, on_click=lambda e: (state["styles"].append({"id": f"c_{int(time.time())}", "name": (ns_name.value or "Стиль").strip(), "prompt": (ns_prompt.value or "").strip()}), state.__setitem__("active_style", state["styles"][-1]["id"]), state.__setitem__("adding_style", False), persist(), open_screen("ai")), content=txt("Создать стиль", size=12, weight=ft.FontWeight.BOLD))] if state["adding_style"] else []),
                     gl_lbl, ft.Slider(min=100, max=2000, divisions=19, value=state["learn_n"], active_color=ACCENT, on_change=lambda e: (state.__setitem__("learn_n", int(round(e.control.value / 100) * 100)), setattr(gl_lbl, "value", f"Изучать сообщений (общий стиль): {state['learn_n']}"), persist(), upd())),
-                    ft.Container(padding=pad(10, 9, 10, 9), border_radius=10, bgcolor=ACCENT, alignment=ft.Alignment.CENTER, on_click=learn_global, content=txt("🔍 Изучить мой общий стиль", size=12, weight=ft.FontWeight.BOLD)),
+                    ft.Container(padding=pad(10, 9, 10, 9), border_radius=10, bgcolor=ACCENT, alignment=ft.alignment.center, on_click=learn_global, content=txt("🔍 Изучить мой общий стиль", size=12, weight=ft.FontWeight.BOLD)),
                     gl_st, st_field,
                     ft.Row(spacing=6, controls=[
-                        ft.Container(expand=True, padding=pad(8, 7, 8, 7), border_radius=10, bgcolor=BG_INPUT, alignment=ft.Alignment.CENTER, on_click=lambda e: (st_obj.__setitem__("prompt", (st_field.value or "").strip()), persist(), toast("Стиль сохранён", "#4ade80")), content=txt("💾 Сохранить стиль", size=12)),
+                        ft.Container(expand=True, padding=pad(8, 7, 8, 7), border_radius=10, bgcolor=BG_INPUT, alignment=ft.alignment.center, on_click=lambda e: (st_obj.__setitem__("prompt", (st_field.value or "").strip()), persist(), toast("Стиль сохранён", "#4ade80")), content=txt("💾 Сохранить стиль", size=12)),
                         *([ft.Container(padding=pad(10, 7, 10, 7), border_radius=10, bgcolor="#4c1d24", on_click=lambda e: (state.__setitem__("styles", [x for x in state["styles"] if x["id"] != state["active_style"]]), state.__setitem__("active_style", "learned"), persist(), open_screen("ai")), content=txt("🗑", size=12))] if state["active_style"] != "learned" else []),
                     ]),
                 ])),
@@ -1593,7 +1593,7 @@ async def main(page: ft.Page):
     # --- Экран Архив и Удалённые (работает пока приложение открыто на iPhone) ---
     def build_archive_screen():
         def s_pill(k, lbl):
-            return ft.Container(expand=True, padding=pad(8, 8, 8, 8), border_radius=12, bgcolor=ACCENT if state["arch_subtab"] == k else BG_SURFACE, alignment=ft.Alignment.CENTER, on_click=lambda e: (state.__setitem__("arch_subtab", k), open_screen("archive")), content=txt(lbl, size=12, weight=ft.FontWeight.BOLD))
+            return ft.Container(expand=True, padding=pad(8, 8, 8, 8), border_radius=12, bgcolor=ACCENT if state["arch_subtab"] == k else BG_SURFACE, alignment=ft.alignment.center, on_click=lambda e: (state.__setitem__("arch_subtab", k), open_screen("archive")), content=txt(lbl, size=12, weight=ft.FontWeight.BOLD))
 
         cards = []
         if state["arch_subtab"] == "deleted":
@@ -1645,7 +1645,7 @@ async def main(page: ft.Page):
                     if not os.path.exists(full): await state["tg"].download_media(d, file=full)
                     ch = full if os.path.exists(full) else th
                     state["wp_path"] = ch; persist(); apply_wp(ch); toast("🖼 Обои применены", "#4ade80")
-                g.controls.append(ft.Container(width=76, height=76, border_radius=8, bgcolor=BG_INPUT, alignment=ft.Alignment.CENTER, on_click=_set, content=img(tp, w=76, h=76, r=8, cover=True) if os.path.exists(tp) else txt("🖼", size=22)))
+                g.controls.append(ft.Container(width=76, height=76, border_radius=8, bgcolor=BG_INPUT, alignment=ft.alignment.center, on_click=_set, content=img(tp, w=76, h=76, r=8, cover=True) if os.path.exists(tp) else txt("🖼", size=22)))
             wp_picker_col.controls.append(g); upd()
         except Exception as ex:
             wp_picker_col.controls.clear(); wp_picker_col.controls.append(txt(f"❌ {ex}", size=11, color="#f87171")); upd()
@@ -1680,7 +1680,7 @@ async def main(page: ft.Page):
                     d_lbl, ft.Slider(min=0, max=60, divisions=12, value=state["arch_days"], active_color=ACCENT, on_change=lambda e: (state.__setitem__("arch_days", int(round(e.control.value))), setattr(d_lbl, "value", f"Очищать архив старше: {state['arch_days']} дн." if state["arch_days"] else "Очищать старше: Никогда"), persist(), upd())),
                     m_lbl, ft.Slider(min=100, max=3000, divisions=29, value=state["arch_mb"], active_color=ACCENT, on_change=lambda e: (state.__setitem__("arch_mb", int(round(e.control.value / 100) * 100)), setattr(m_lbl, "value", f"Лимит папки архива: {state['arch_mb']} МБ"), persist(), upd())),
                     ft.Row(spacing=6, controls=[
-                        ft.Container(expand=True, padding=pad(8, 8, 8, 8), border_radius=10, bgcolor=ACCENT, alignment=ft.Alignment.CENTER, on_click=do_clean, content=txt("🧹 Очистить сейчас", size=12, weight=ft.FontWeight.BOLD)),
+                        ft.Container(expand=True, padding=pad(8, 8, 8, 8), border_radius=10, bgcolor=ACCENT, alignment=ft.alignment.center, on_click=do_clean, content=txt("🧹 Очистить сейчас", size=12, weight=ft.FontWeight.BOLD)),
                         ft.Container(padding=pad(10, 8, 10, 8), border_radius=10, bgcolor=BG_INPUT, on_click=lambda e: (state.__setitem__("rx", 0), state.__setitem__("tx", 0), persist(), open_screen("settings")), content=txt("↺ Трафик", size=12)),
                     ]),
                 ])),
@@ -1688,7 +1688,7 @@ async def main(page: ft.Page):
                 ft.Container(padding=12, border_radius=14, bgcolor=BG_SURFACE, content=ft.Column(spacing=8, controls=[
                     txt("🖼 Обои чата", size=14, weight=ft.FontWeight.BOLD),
                     ft.Row(spacing=6, controls=[
-                        ft.Container(expand=True, padding=pad(8, 8, 8, 8), border_radius=10, bgcolor=ACCENT, alignment=ft.Alignment.CENTER, on_click=load_cloud_wps, content=txt("☁️ Из Telegram", size=12, weight=ft.FontWeight.BOLD)),
+                        ft.Container(expand=True, padding=pad(8, 8, 8, 8), border_radius=10, bgcolor=ACCENT, alignment=ft.alignment.center, on_click=load_cloud_wps, content=txt("☁️ Из Telegram", size=12, weight=ft.FontWeight.BOLD)),
                         ft.Container(padding=pad(10, 8, 10, 8), border_radius=10, bgcolor=BG_INPUT, on_click=lambda e: asyncio.create_task(trigger_file_pick("wallpaper")), content=txt("🖼 Фото", size=12)),
                         ft.Container(padding=pad(10, 8, 10, 8), border_radius=10, bgcolor="#4c1d24", on_click=lambda e: (state.__setitem__("wp_path", ""), persist(), apply_wp(""), toast("Обои убраны")), content=txt("✕", size=12)),
                     ]),
@@ -1698,7 +1698,7 @@ async def main(page: ft.Page):
                 ft.Container(padding=12, border_radius=14, bgcolor=BG_SURFACE, content=ft.Column(spacing=8, controls=[
                     txt("✨ Ключи Gemini API", size=14, weight=ft.FontWeight.BOLD),
                     gem_f,
-                    ft.Container(padding=pad(10, 9, 10, 9), border_radius=10, bgcolor=ACCENT, alignment=ft.Alignment.CENTER, on_click=lambda e: (cfg.__setitem__("gemini_key", (gem_f.value or "").strip()), save_cfg(cfg), toast("Ключ Gemini сохранён!", "#4ade80")), content=txt("Сохранить ключ", size=12, weight=ft.FontWeight.BOLD)),
+                    ft.Container(padding=pad(10, 9, 10, 9), border_radius=10, bgcolor=ACCENT, alignment=ft.alignment.center, on_click=lambda e: (cfg.__setitem__("gemini_key", (gem_f.value or "").strip()), save_cfg(cfg), toast("Ключ Gemini сохранён!", "#4ade80")), content=txt("Сохранить ключ", size=12, weight=ft.FontWeight.BOLD)),
                 ])),
             ])),
         ])
@@ -1731,7 +1731,7 @@ async def main(page: ft.Page):
         ft.Container(padding=pad(14, 8, 14, 2), content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
             ft.Container(padding=pad(12, 6, 12, 6), border_radius=18, bgcolor=BG_SURFACE, on_click=lambda e: asyncio.create_task(load_dialogs()), content=txt("🔄", size=13)),
             txt("Чаты", size=17, weight=ft.FontWeight.BOLD),
-            ft.Container(width=36, height=36, border_radius=18, bgcolor=ACCENT, alignment=ft.Alignment.CENTER, on_click=lambda e: open_screen("ai"), content=txt("✨", size=16)),
+            ft.Container(width=36, height=36, border_radius=18, bgcolor=ACCENT, alignment=ft.alignment.center, on_click=lambda e: open_screen("ai"), content=txt("✨", size=16)),
         ])),
         ft.Container(padding=pad(14, 0, 14, 4), content=search_field),
         ft.Container(padding=pad(16, 0, 16, 0), content=status_bar_txt),
@@ -1748,11 +1748,11 @@ async def main(page: ft.Page):
         sticker_panel,
         attach_preview,
         ft.Container(padding=pad(8, 6, 8, 8), bgcolor=BG_BAR, border=brd(), content=ft.Row(spacing=6, controls=[
-            ft.Container(width=36, height=36, border_radius=18, bgcolor=BG_INPUT, alignment=ft.Alignment.CENTER, on_click=lambda e: asyncio.create_task(trigger_file_pick("attach")), content=txt("📎", size=16)),
+            ft.Container(width=36, height=36, border_radius=18, bgcolor=BG_INPUT, alignment=ft.alignment.center, on_click=lambda e: asyncio.create_task(trigger_file_pick("attach")), content=txt("📎", size=16)),
             msg_input,
-            ft.Container(width=36, height=36, border_radius=18, bgcolor=BG_INPUT, alignment=ft.Alignment.CENTER, on_click=lambda e: toggle_stickers(), content=txt("😊", size=16)),
+            ft.Container(width=36, height=36, border_radius=18, bgcolor=BG_INPUT, alignment=ft.alignment.center, on_click=lambda e: toggle_stickers(), content=txt("😊", size=16)),
             ai_draft_btn,
-            ft.Container(width=36, height=36, border_radius=18, bgcolor=ACCENT, alignment=ft.Alignment.CENTER, on_click=send_msg, content=txt("➤", size=15)),
+            ft.Container(width=36, height=36, border_radius=18, bgcolor=ACCENT, alignment=ft.alignment.center, on_click=send_msg, content=txt("➤", size=15)),
         ])),
     ])
 
@@ -1945,19 +1945,19 @@ async def main(page: ft.Page):
             upd()
 
     login_view = ft.Container(
-        expand=True, padding=20, bgcolor=BG_APP, alignment=ft.Alignment.CENTER,
+        expand=True, padding=20, bgcolor=BG_APP, alignment=ft.alignment.center,
         content=ft.Column(scroll=ft.ScrollMode.AUTO, tight=True, horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=10, controls=[
             txt("✨ TelePulse AI", size=26, weight=ft.FontWeight.BOLD, color=ACCENT_SOFT),
             txt("iOS Telegram + Gemini", size=13, color=TEXT_SUB),
             f_aid, f_ahs, f_gem, f_phn, f_cod, f_pwd, auth_st,
-            ft.Container(width=320, padding=pad(16, 12, 16, 12), border_radius=16, bgcolor=ACCENT, alignment=ft.Alignment.CENTER, on_click=do_auth, content=txt("Войти", size=15, weight=ft.FontWeight.BOLD)),
+            ft.Container(width=320, padding=pad(16, 12, 16, 12), border_radius=16, bgcolor=ACCENT, alignment=ft.alignment.center, on_click=do_auth, content=txt("Войти", size=15, weight=ft.FontWeight.BOLD)),
         ]),
     )
 
     page.add(ft.SafeArea(expand=True, content=ft.Stack(expand=True, controls=[root_slot, viewer_overlay])))
 
     if os.path.exists(SESSION_PATH + ".session") and cfg.get("api_id") and cfg.get("api_hash"):
-        root_slot.content = ft.Container(expand=True, alignment=ft.Alignment.CENTER, content=ft.Column(tight=True, horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=12, controls=[ft.ProgressRing(color=ACCENT), txt("Подключаюсь к Telegram...", color=TEXT_SUB)]))
+        root_slot.content = ft.Container(expand=True, alignment=ft.alignment.center, content=ft.Column(tight=True, horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=12, controls=[ft.ProgressRing(color=ACCENT), txt("Подключаюсь к Telegram...", color=TEXT_SUB)]))
         upd()
         await do_auth(None)
     else:
