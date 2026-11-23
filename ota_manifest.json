@@ -1,6 +1,6 @@
 {
-  "version": "1.0.10",
-  "notes": "Clean rebuild of app_core integration tail without UnboundLocalError",
+  "version": "1.1.0",
+  "notes": "VoidLuv /v1 + 63 модели + счётчик токенов + Уведомления и Удалённые",
   "files": [
     "app_core.py",
     "qr_auth.py",
@@ -9,6 +9,7 @@
     "ota_updater.py",
     "archive_buffer.py",
     "tg_metadata.py",
-    "realtime_engine.py"
+    "realtime_engine.py",
+    "ota_config.py"
   ]
 }
