@@ -1,6 +1,6 @@
 {
-  "version": "1.1.0",
-  "notes": "VoidLuv /v1 + 63 модели + счётчик токенов + Уведомления и Удалённые",
+  "version": "1.1.1",
+  "notes": "Исправлен запуск app_core.py + VoidLuv 63 модели + счётчик токенов",
   "files": [
     "app_core.py",
     "qr_auth.py",
