@@ -44,6 +44,10 @@ def _install_flet_028_compat():
                     except Exception:
                         pass
 
+    # 0. Алиас ft.run -> ft.app для Flet 0.28.3
+    if not hasattr(ft, "run"):
+        setattr(ft, "run", ft.app)
+
     # 3. Переименованные классы/перечисления между Flet 0.28.3 и Flet 1.0
     aliases = [
         ("BoxFit", "ImageFit"),
