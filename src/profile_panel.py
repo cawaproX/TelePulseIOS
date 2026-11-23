@@ -1,3 +1,4 @@
+import gc
 import asyncio
 import base64
 import io
@@ -10,6 +11,21 @@ from ota_updater import (
     install_staged_update,
 )
 from qr_auth import SESSION_STATE
+
+
+def _find_active_client():
+    cl = SESSION_STATE.get("client")
+    if cl is not None:
+        return cl
+    try:
+        from telethon import TelegramClient
+        for obj in gc.get_objects():
+            if isinstance(obj, TelegramClient):
+                SESSION_STATE["client"] = obj
+                return obj
+    except Exception:
+        pass
+    return None
 
 
 def attach_profile_and_ai_overlay(page: ft.Page, on_authorized_callback=None, reload_callback=None):
@@ -222,7 +238,7 @@ def attach_profile_and_ai_overlay(page: ft.Page, on_authorized_callback=None, re
 
     async def _load_profile_loop():
         for _ in range(90):
-            client = SESSION_STATE.get("client")
+            client = _find_active_client()
             if client is not None:
                 try:
                     if client.is_connected() and await client.is_user_authorized():

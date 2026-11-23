@@ -165,10 +165,29 @@ def _install_runtime_error_popup(page: ft.Page):
         root_logger.addHandler(_LogErrHandler())
 
 
+def _install_asyncio_threadsafe_shim(loop):
+    if getattr(asyncio, "_tp_create_task_patched", False):
+        return
+    orig_create_task = asyncio.create_task
+
+    def _safe_create_task(coro, *, name=None, context=None):
+        try:
+            asyncio.get_running_loop()
+            if context is not None:
+                return orig_create_task(coro, name=name, context=context)
+            return orig_create_task(coro, name=name)
+        except RuntimeError:
+            return asyncio.run_coroutine_threadsafe(coro, loop)
+
+    asyncio.create_task = _safe_create_task
+    asyncio._tp_create_task_patched = True
+
+
 async def _boot(page: ft.Page):
     _install_flet_028_compat()
     _install_page_compat(page)
     _install_runtime_error_popup(page)
+    _install_asyncio_threadsafe_shim(asyncio.get_running_loop())
 
     async def _launch_core():
         # Закрываем старый клиент перед горячей перезагрузкой, чтобы не заблокировать .session

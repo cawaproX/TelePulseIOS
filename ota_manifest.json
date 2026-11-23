@@ -1,6 +1,6 @@
 {
-  "version": "1.0.0",
-  "notes": "Базовая версия с поддержкой OTA-обновлений",
+  "version": "1.0.1",
+  "notes": "Fix asyncio event loop on chat clicks, auto-hide QR button and load profile",
   "files": [
     "app_core.py",
     "qr_auth.py",
