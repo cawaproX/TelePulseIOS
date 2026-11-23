@@ -2438,13 +2438,9 @@ if "main" in globals():
             if removed:
                 page.update()
 
-        _orig_ov_append = page.overlay.append
-        def _guarded_ov_append(item):
             if _is_qr_control(item):
                 return
-            _orig_ov_append(item)
 
-        page.overlay.append = _guarded_ov_append
         _purge_qr_pill()
 
         async def _purge_qr_watcher():
