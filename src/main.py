@@ -50,7 +50,9 @@ def _install_flet_028_compat():
         ("BoxFit", "ImageFit"),
         ("ControlState", "MaterialState"),
         ("Icons", "icons"),
+        ("icons", "Icons"),
         ("Colors", "colors"),
+        ("colors", "Colors"),
     ]
     for new_name, old_name in aliases:
         if not hasattr(ft, new_name) and hasattr(ft, old_name):

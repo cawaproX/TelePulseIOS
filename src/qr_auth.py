@@ -565,7 +565,7 @@ def attach_qr_login_overlay(page: ft.Page, restart_callback):
                 ft.Row(
                     [
                         ft.Text("Вход в Telegram по QR", size=17, weight=ft.FontWeight.BOLD, color="#FFFFFF"),
-                        ft.IconButton(icon=ft.icons.CLOSE, icon_color="#AAAAAA", on_click=_close_modal),
+                        ft.IconButton(icon=ft.Icons.CLOSE, icon_color="#AAAAAA", on_click=_close_modal),
                     ],
                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                 ),
@@ -623,7 +623,7 @@ def attach_qr_login_overlay(page: ft.Page, restart_callback):
                     on_tap=_open_modal,
                     content=ft.Row(
                         [
-                            ft.Icon(ft.icons.QR_CODE, color="#FFFFFF", size=18),
+                            ft.Icon(ft.Icons.QR_CODE, color="#FFFFFF", size=18),
                             ft.Text("QR-вход", color="#FFFFFF", size=13, weight=ft.FontWeight.BOLD),
                         ],
                         spacing=6,
@@ -632,7 +632,7 @@ def attach_qr_login_overlay(page: ft.Page, restart_callback):
                 ),
                 ft.GestureDetector(
                     on_tap=_hide_pill,
-                    content=ft.Icon(ft.icons.CLOSE, color="#D0E8FF", size=16),
+                    content=ft.Icon(ft.Icons.CLOSE, color="#D0E8FF", size=16),
                 ),
             ],
             spacing=8,
