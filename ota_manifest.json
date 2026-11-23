@@ -1,6 +1,6 @@
 {
-  "version": "1.1.5",
-  "notes": "Рекурсивное удаление плашки QR-вход из overlay",
+  "version": "1.1.6",
+  "notes": "Исправлен AttributeError при запуске (убрана перезапись list.append)",
   "files": [
     "app_core.py",
     "qr_auth.py",
