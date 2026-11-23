@@ -1,3 +1,73 @@
+import inspect
+import traceback
+import flet as ft
+
+async def _boot(page: ft.Page):
+    page.bgcolor = "#111111"
+    status = ft.Text("1/3 Инициализация Flet на iOS...", color="yellow", size=16)
+    page.add(ft.SafeArea(status))
+    page.update()
+
+    captured = {}
+    orig_app = ft.app
+    orig_run = getattr(ft, "run", None)
+
+    def _fake_app(*args, **kwargs):
+        target = kwargs.get("target") or (args[0] if args else None)
+        captured["target"] = target
+
+    ft.app = _fake_app
+    if orig_run is not None:
+        ft.run = _fake_app
+
+    try:
+        status.value = "2/3 Загрузка библиотек и Telethon..."
+        page.update()
+
+        with open(__file__, "r", encoding="utf-8") as f:
+            src = f.read()
+        marker = "# === TELEPULSE_ORIGINAL_CODE ==="
+        orig_code = src.split(marker, 1)[1]
+
+        ns = {"__name__": "__main__", "__file__": __file__}
+        exec(compile(orig_code, "src/main.py", "exec"), ns)
+
+        target = captured.get("target") or ns.get("main")
+        if not target:
+            raise RuntimeError("Не найдена функция main(page) в src/main.py")
+
+        status.value = "3/3 Запуск интерфейса..."
+        page.update()
+        page.clean()
+
+        if inspect.iscoroutinefunction(target):
+            await target(page)
+        else:
+            res = target(page)
+            if inspect.isawaitable(res):
+                await res
+    except Exception:
+        page.bgcolor = "#111111"
+        page.scroll = ft.ScrollMode.AUTO
+        page.clean()
+        page.add(
+            ft.SafeArea(
+                ft.Column([
+                    ft.Text("Ошибка запуска на iOS:", color="red", size=18, weight=ft.FontWeight.BOLD),
+                    ft.Text(traceback.format_exc(), color="white", size=12, selectable=True),
+                ])
+            )
+        )
+        page.update()
+    finally:
+        ft.app = orig_app
+        if orig_run is not None:
+            ft.run = orig_run
+
+if __name__ == "__main__":
+    ft.app(target=_boot)
+
+# === TELEPULSE_ORIGINAL_CODE ===
 import asyncio
 import base64
 import hashlib
@@ -1965,28 +2035,8 @@ async def main(page: ft.Page):
         upd()
 
 
-
-import inspect, traceback
-import flet as ft
-
-async def _safe_main(page: ft.Page):
-    try:
-        if inspect.iscoroutinefunction(main):
-            await main(page)
-        else:
-            main(page)
-    except Exception:
-        page.bgcolor = "#111111"
-        page.scroll = ft.ScrollMode.AUTO
-        page.clean()
-        page.add(
-            ft.SafeArea(
-                ft.Column([
-                    ft.Text("Ошибка запуска на iOS:", color="red", size=18, weight=ft.FontWeight.BOLD),
-                    ft.Text(traceback.format_exc(), color="white", size=12, selectable=True),
-                ])
-            )
-        )
-
 if __name__ == "__main__":
-    ft.app(target=_safe_main)
+    if hasattr(ft, "run"):
+        ft.run(main)
+    else:
+        ft.app(target=main)
