@@ -2025,11 +2025,21 @@ import time as _tp_time
 import base64 as _tp_b64
 
 try:
-    from deepseek_client import load_deepseek_config as _tp_load_ds, save_deepseek_config as _tp_save_ds, _sync_request as _tp_ds_sync
+    from deepseek_client import (
+        load_deepseek_config as _tp_load_ds,
+        save_deepseek_config as _tp_save_ds,
+        _sync_request as _tp_ds_sync,
+        fetch_available_models as _tp_fetch_models,
+        get_model_cost_hint as _tp_model_hint,
+        ask_deepseek as _tp_ask_ds,
+    )
 except Exception:
     _tp_load_ds = None
     _tp_save_ds = None
     _tp_ds_sync = None
+    _tp_fetch_models = None
+    _tp_model_hint = lambda m: ""
+    _tp_ask_ds = None
 
 try:
     from tg_metadata import format_user_status as _tp_fmt_user_status, _avatars_dir as _tp_avatars_dir
@@ -2041,11 +2051,15 @@ try:
     from realtime_engine import (
         register_realtime_ui_hook as _tp_reg_hook,
         open_tg_attachment_menu as _tp_open_attach_menu,
+        open_deleted_archive_modal as _tp_open_archive_modal,
+        open_notify_settings_modal as _tp_open_notify_modal,
         show_in_app_banner as _tp_banner,
     )
 except Exception:
     _tp_reg_hook = None
     _tp_open_attach_menu = None
+    _tp_open_archive_modal = None
+    _tp_open_notify_modal = None
     _tp_banner = None
 
 if "ask_gemini_sync" in globals() and _tp_ds_sync is not None:
@@ -2058,7 +2072,7 @@ if "ask_gemini_sync" in globals() and _tp_ds_sync is not None:
         active_ds_key = raw_key if raw_key.startswith(("sk-", "gw_sk_")) else ds_key
         if active_ds_key:
             if media_path and not prompt:
-                return "[DeepSeek] Расшифровка аудио/видео напрямую не поддерживается текстовой моделью."
+                return "[ИИ] Расшифровка аудио/видео напрямую не поддерживается текстовой моделью."
             sys_p = "Ты встроенный ИИ-ассистент в мессенджере TelePulse AI. Отвечай чётко, естественно и строго по задаче пользователя на русском языке."
             eff_cfg = dict(ds_cfg)
             eff_cfg["api_key"] = active_ds_key
@@ -2071,7 +2085,7 @@ if "ask_gemini_sync" in globals() and _tp_ds_sync is not None:
                     except Exception:
                         pass
                 return res.get("text", "")
-            return f"Ошибка DeepSeek: {res.get('error')}"
+            return f"Ошибка ИИ: {res.get('error')}"
         return _tp_orig_ask_gemini(api_key, prompt, media_path=media_path, mime_type=mime_type, traffic_cb=traffic_cb)
 
 if "fmt_status" in globals() and _tp_fmt_user_status is not None:
@@ -2151,6 +2165,191 @@ if "save_cfg" in globals() and _tp_save_ds is not None:
                 cur["api_key"] = gk
                 _tp_save_ds(cur)
 
+def _tp_open_ai_control_center(page: ft.Page):
+    if _tp_load_ds is None:
+        return
+    cfg = _tp_load_ds()
+    url_tf = ft.TextField(
+        label="API Base URL",
+        value=cfg.get("base_url", "https://api.voidluv.com/v1"),
+        border_radius=12,
+        text_size=12,
+    )
+    key_tf = ft.TextField(
+        label="API Token (gw_sk_... / sk-...)",
+        value=cfg.get("api_key", ""),
+        password=True,
+        can_reveal_password=True,
+        border_radius=12,
+        text_size=13,
+    )
+    init_m = cfg.get("model", "deepseek-v4.1-flash")
+    model_tf = ft.TextField(
+        label="Выбранная модель",
+        value=init_m,
+        border_radius=12,
+        text_size=13,
+    )
+    cost_lbl = ft.Text(f"Тариф: {_tp_model_hint(init_m)}", size=11, color="#7BC862")
+
+    def _on_dd(e):
+        if models_dd.value:
+            model_tf.value = models_dd.value
+            cost_lbl.value = f"Тариф: {_tp_model_hint(models_dd.value)}"
+            page.update()
+
+    def _on_mtf(e):
+        cost_lbl.value = f"Тариф: {_tp_model_hint(model_tf.value)}"
+        page.update()
+
+    model_tf.on_change = _on_mtf
+    models_dd = ft.Dropdown(
+        label="Все модели сервера (нажми «Загрузить все»)",
+        value=init_m,
+        border_radius=12,
+        on_change=_on_dd,
+        options=[
+            ft.dropdown.Option("deepseek-v4.1-flash", f"deepseek-v4.1-flash • {_tp_model_hint('deepseek-v4.1-flash')}"),
+            ft.dropdown.Option("deepseek-v4-pro", f"deepseek-v4-pro • {_tp_model_hint('deepseek-v4-pro')}"),
+            ft.dropdown.Option("deepseek-v4-flash", f"deepseek-v4-flash • {_tp_model_hint('deepseek-v4-flash')}"),
+        ],
+    )
+
+    def _bal_str():
+        c = _tp_load_ds()
+        budget = int(c.get("token_budget") or 2000000)
+        spent = int(c.get("tokens_spent") or 0)
+        left = max(0, budget - spent)
+        last_t = int(c.get("last_request_tokens") or 0)
+        return f"Расход: {spent:,} / Остаток из 2М: {left:,} (посл.: {last_t})".replace(",", " ")
+
+    bal_lbl = ft.Text(_bal_str(), size=11, color="#CCCCCC")
+    st_lbl = ft.Text("", size=12, color="#AAAAAA")
+
+    def _close(e=None):
+        if backdrop in page.overlay:
+            page.overlay.remove(backdrop)
+        page.update()
+
+    def _save(e=None):
+        cur = _tp_load_ds()
+        cur.update({
+            "base_url": (url_tf.value or "https://api.voidluv.com/v1").strip(),
+            "api_key": (key_tf.value or "").strip(),
+            "model": (model_tf.value or "deepseek-v4.1-flash").strip(),
+            "enabled": True,
+        })
+        _tp_save_ds(cur)
+        bal_lbl.value = _bal_str()
+        st_lbl.value = "Настройки и ключ сохранены!"
+        st_lbl.color = "#06D6A0"
+        page.update()
+
+    def _reset_bal(e=None):
+        cur = _tp_load_ds()
+        cur["tokens_spent"] = 0
+        cur["last_request_tokens"] = 0
+        _tp_save_ds(cur)
+        bal_lbl.value = _bal_str()
+        st_lbl.value = "Счётчик расхода сброшен."
+        st_lbl.color = "#AAAAAA"
+        page.update()
+
+    async def _load_models():
+        _save()
+        if _tp_fetch_models is None:
+            return
+        st_lbl.value = "Загрузка списка всех моделей с сервера..."
+        st_lbl.color = "#FFD166"
+        page.update()
+        res = await _tp_fetch_models()
+        if res.get("ok"):
+            ms = res.get("models") or []
+            models_dd.options = [ft.dropdown.Option(m["id"], f"{m['id']} • {m['hint']}") for m in ms]
+            if ms:
+                cur_m = (model_tf.value or "").strip()
+                models_dd.value = cur_m if any(m["id"] == cur_m for m in ms) else ms[0]["id"]
+            st_lbl.value = f"Загружено моделей: {len(ms)}! Выбери любую из списка."
+            st_lbl.color = "#06D6A0"
+        else:
+            st_lbl.value = f"Ошибка: {res.get('error')}"
+            st_lbl.color = "#FF6B6B"
+        page.update()
+
+    async def _test_ai():
+        _save()
+        if _tp_ask_ds is None:
+            return
+        st_lbl.value = "Проверка токена и модели..."
+        st_lbl.color = "#FFD166"
+        page.update()
+        res = await _tp_ask_ds("Ответь одним словом: ОК", max_tokens=16)
+        if res.get("ok"):
+            bal_lbl.value = _bal_str()
+            st_lbl.value = f"Работает! Ответ: {res['text'].strip()} (списано ~{res.get('spent_now', '?')} ток.)"
+            st_lbl.color = "#06D6A0"
+        else:
+            st_lbl.value = f"Ошибка: {res.get('error')}"
+            st_lbl.color = "#FF6B6B"
+        page.update()
+
+    card = ft.Container(
+        width=350,
+        height=590,
+        bgcolor="#1C1C1E",
+        border_radius=20,
+        padding=ft.padding.all(16),
+        content=ft.Column(
+            [
+                ft.Row(
+                    [
+                        ft.Text("Центр ИИ, Уведомлений и Архива", size=15, weight=ft.FontWeight.BOLD, color="#FFFFFF"),
+                        ft.IconButton(icon=ft.Icons.CLOSE, icon_color="#AAAAAA", on_click=_close),
+                    ],
+                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                ),
+                url_tf,
+                key_tf,
+                models_dd,
+                model_tf,
+                cost_lbl,
+                bal_lbl,
+                ft.Row(
+                    [
+                        ft.ElevatedButton("Загрузить все", on_click=lambda e: page.run_task(_load_models), expand=True),
+                        ft.ElevatedButton("Сохранить", on_click=_save, expand=True),
+                        ft.ElevatedButton("Тест", on_click=lambda e: page.run_task(_test_ai), expand=True),
+                    ],
+                    spacing=6,
+                ),
+                ft.TextButton("Сбросить счётчик токенов", on_click=_reset_bal),
+                st_lbl,
+                ft.Divider(color="#333336"),
+                ft.Row(
+                    [
+                        ft.ElevatedButton(
+                            "Уведомления и Буфер",
+                            on_click=lambda e: (_close(), _tp_open_notify_modal(page) if _tp_open_notify_modal else None),
+                            expand=True,
+                        ),
+                        ft.ElevatedButton(
+                            "Удалённые (Архив)",
+                            on_click=lambda e: (_close(), _tp_open_archive_modal(page) if _tp_open_archive_modal else None),
+                            expand=True,
+                        ),
+                    ],
+                    spacing=8,
+                ),
+            ],
+            spacing=8,
+            scroll=ft.ScrollMode.AUTO,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+    )
+    backdrop = ft.Container(content=card, bgcolor="#CC000000", alignment=ft.alignment.center, expand=True)
+    page.overlay.append(backdrop)
+    page.update()
+
 if "main" in globals():
     _tp_orig_main = main
 
@@ -2211,6 +2410,27 @@ if "main" in globals():
 
             _tp_reg_hook(_on_rt_event)
 
+        # Плавающая кнопка «ИИ / Увед. / Архив» вверху справа (доступна сразу после OTA!)
+        ai_hub_btn = ft.Container(
+            top=52,
+            right=14,
+            bgcolor="#2481CC",
+            border_radius=18,
+            padding=ft.padding.symmetric(horizontal=11, vertical=7),
+            content=ft.GestureDetector(
+                on_tap=lambda e: _tp_open_ai_control_center(page),
+                content=ft.Row(
+                    [
+                        ft.Icon(ft.Icons.AUTO_AWESOME, color="#FFFFFF", size=15),
+                        ft.Text("ИИ • Архив", color="#FFFFFF", size=12, weight=ft.FontWeight.BOLD),
+                    ],
+                    spacing=4,
+                    tight=True,
+                ),
+            ),
+        )
+        page.overlay.append(ai_hub_btn)
+
         if _tp_open_attach_menu is not None and "state" in globals():
             def _open_media_sheet(e):
                 tg = state.get("tg")
@@ -2223,8 +2443,11 @@ if "main" in globals():
                 _tp_open_attach_menu(page, tg, target_id)
 
             attach_fab = ft.Container(
-                bottom=76, right=14, bgcolor="#2C2C2E",
-                border=ft.border.all(1, "#444448"), border_radius=20,
+                bottom=76,
+                right=14,
+                bgcolor="#2C2C2E",
+                border=ft.border.all(1, "#444448"),
+                border_radius=20,
                 padding=ft.padding.symmetric(horizontal=11, vertical=7),
                 content=ft.GestureDetector(
                     on_tap=_open_media_sheet,
@@ -2233,9 +2456,11 @@ if "main" in globals():
                             ft.Icon(ft.Icons.ATTACH_FILE, color="#FFFFFF", size=17),
                             ft.Text("Медиа / Файл", color="#FFFFFF", size=12, weight=ft.FontWeight.BOLD),
                         ],
-                        spacing=4, tight=True,
+                        spacing=4,
+                        tight=True,
                     ),
                 ),
             )
             page.overlay.append(attach_fab)
-            page.update()
+
+        page.update()
