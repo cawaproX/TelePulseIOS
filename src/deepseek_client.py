@@ -221,3 +221,151 @@ async def ask_deepseek(
         messages.extend(history)
     messages.append({"role": "user", "content": prompt})
     return await asyncio.to_thread(_sync_request, messages, cfg, max_tokens)
+
+
+def _build_multipart_audio(file_path: str, model_name: str, prompt: str = "") -> tuple[bytes, str]:
+    import uuid
+    boundary = f"----TelePulseBoundary{uuid.uuid4().hex}"
+    fname = os.path.basename(file_path) or "voice.ogg"
+    ext = os.path.splitext(fname)[1].lower()
+    ctype = "audio/ogg" if ext in (".ogg", ".oga") else ("audio/mp4" if ext in (".m4a", ".mp4") else "audio/mpeg")
+
+    parts = []
+    # Поле model
+    parts.append(
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="model"\r\n\r\n'
+        f"{model_name}\r\n".encode("utf-8")
+    )
+    # Поле language=ru для точной русской расшифровки
+    parts.append(
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="language"\r\n\r\n'
+        f"ru\r\n".encode("utf-8")
+    )
+    if prompt:
+        parts.append(
+            f"--{boundary}\r\n"
+            f'Content-Disposition: form-data; name="prompt"\r\n\r\n'
+            f"{prompt}\r\n".encode("utf-8")
+        )
+    # Бинарный файл
+    with open(file_path, "rb") as f:
+        raw_bytes = f.read()
+    parts.append(
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="file"; filename="{fname}"\r\n'
+        f"Content-Type: {ctype}\r\n\r\n".encode("utf-8")
+        + raw_bytes
+        + b"\r\n"
+    )
+    parts.append(f"--{boundary}--\r\n".encode("utf-8"))
+    return b"".join(parts), f"multipart/form-data; boundary={boundary}"
+
+
+def _pick_audio_chat_model(cfg: dict) -> str:
+    """Находит мультимодальную модель (Gemini / GPT-Audio / Qwen-Omni) из доступных на сервере."""
+    res = _sync_fetch_models(cfg)
+    ids = [m["id"] for m in (res.get("models") or [])] if res.get("ok") else []
+    preferred_patterns = (
+        "gemini-4-neon",
+        "gemini-4-argon",
+        "gemini-2.5-flash",
+        "gemini-2.0-flash",
+        "gemini",
+        "gpt-4o-audio",
+        "gpt-4o-mini-audio",
+        "qwen-omni",
+    )
+    for pat in preferred_patterns:
+        for mid in ids:
+            if pat in mid.lower() and "image" not in mid.lower() and "veo" not in mid.lower():
+                return mid
+    return "gemini-2.5-flash"
+
+
+def _sync_transcribe_media(file_path: str, cfg: dict | None = None, prompt: str = "") -> dict:
+    import base64
+    c = cfg or load_deepseek_config()
+    api_key = (c.get("api_key") or "").strip()
+    if not api_key:
+        return {"ok": False, "error": "Не указан API токен."}
+    if not file_path or not os.path.exists(file_path) or os.path.getsize(file_path) == 0:
+        return {"ok": False, "error": "Аудиофайл не найден на устройстве."}
+
+    root = _normalize_v1_root(c.get("base_url") or DEFAULT_CONFIG["base_url"])
+    last_err = ""
+
+    # 1. Пробуем стандартный OpenAI /v1/audio/transcriptions (Whisper)
+    for w_model in ("whisper-1", "gpt-4o-mini-transcribe"):
+        try:
+            body_bytes, content_type = _build_multipart_audio(file_path, w_model, prompt="Расшифруй голосовое сообщение на русском языке.")
+            req = urllib.request.Request(
+                f"{root}/audio/transcriptions",
+                data=body_bytes,
+                headers={
+                    "Content-Type": content_type,
+                    "Authorization": f"Bearer {api_key}",
+                    "User-Agent": "TelePulse-AI/1.0",
+                },
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=45, context=_ssl_context()) as resp:
+                raw = resp.read().decode("utf-8", errors="ignore")
+            try:
+                parsed = json.loads(raw)
+                txt = (parsed.get("text") or "").strip()
+            except Exception:
+                txt = raw.strip()
+            if txt:
+                return {"ok": True, "text": txt}
+        except urllib.error.HTTPError as e:
+            try:
+                last_err = f"HTTP {e.code}: {e.read().decode('utf-8', errors='ignore')[:160]}"
+            except Exception:
+                last_err = f"HTTP {e.code}"
+        except Exception as e:
+            last_err = str(e)
+
+    # 2. Фоллбэк: мультимодальный чат через Gemini / GPT-Audio из пула VoidLuv
+    audio_model = _pick_audio_chat_model(c)
+    with open(file_path, "rb") as f:
+        b64_audio = base64.b64encode(f.read()).decode("ascii")
+
+    ext = os.path.splitext(file_path)[1].lower().lstrip(".") or "ogg"
+    if ext == "oga":
+        ext = "ogg"
+    mime = f"audio/{ext}" if ext in ("ogg", "mp3", "wav", "m4a", "aac", "flac") else "audio/ogg"
+
+    instruction = (
+        "Дословно расшифруй это голосовое сообщение в текст с правильной пунктуацией. "
+        "Выведи ТОЛЬКО расшифрованный текст без вступлений, кавычек и комментариев."
+    )
+
+    # Пробуем два OpenAI-совместимых формата передачи аудио (input_audio и data-URL)
+    candidate_contents = [
+        [
+            {"type": "text", "text": instruction},
+            {"type": "input_audio", "input_audio": {"data": b64_audio, "format": ext}},
+        ],
+        [
+            {"type": "text", "text": instruction},
+            {"type": "input_audio", "input_audio": {"data": b64_audio, "format": "mp3"}},
+        ],
+        [
+            {"type": "text", "text": instruction},
+            {"type": "audio_url", "audio_url": {"url": f"data:{mime};base64,{b64_audio}"}},
+        ],
+    ]
+
+    for content_blocks in candidate_contents:
+        res = _sync_request(
+            [{"role": "user", "content": content_blocks}],
+            {**c, "model": audio_model},
+            max_tokens=1024,
+        )
+        if res.get("ok") and (res.get("text") or "").strip():
+            return {"ok": True, "text": res["text"].strip()}
+        last_err = res.get("error") or last_err
+
+    return {"ok": False, "error": f"Не удалось расшифровать аудио ({last_err})"}
