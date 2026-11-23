@@ -2019,3 +2019,268 @@ if __name__ == "__main__":
         ft.run(main)
     else:
         ft.app(target=main)
+
+
+# === TP_APP_CORE_INTEGRATION_V1 ===
+import time as _tp_time
+import base64 as _tp_b64
+
+try:
+    from deepseek_client import load_deepseek_config as _tp_load_ds, save_deepseek_config as _tp_save_ds, _sync_request as _tp_ds_sync
+except Exception:
+    _tp_load_ds = None
+    _tp_save_ds = None
+    _tp_ds_sync = None
+
+try:
+    from tg_metadata import (
+        format_user_status as _tp_fmt_user_status,
+        get_peer_color as _tp_get_peer_color,
+        get_entity_initials as _tp_get_initials,
+        _avatars_dir as _tp_avatars_dir,
+    )
+except Exception:
+    _tp_fmt_user_status = None
+    _tp_get_peer_color = None
+    _tp_get_initials = None
+    _tp_avatars_dir = None
+
+try:
+    from realtime_engine import (
+        register_realtime_ui_hook as _tp_reg_hook,
+        open_tg_attachment_menu as _tp_open_attach_menu,
+        show_in_app_banner as _tp_banner,
+    )
+except Exception:
+    _tp_reg_hook = None
+    _tp_open_attach_menu = None
+    _tp_banner = None
+
+# 1. Переключаем ask_gemini_sync на DeepSeek API (если задан DeepSeek токен или ключ sk-...)
+if "ask_gemini_sync" in globals() and _tp_ds_sync is not None:
+    _tp_orig_ask_gemini = ask_gemini_sync
+
+    def ask_gemini_sync(api_key, prompt, media_path=None, mime_type=None, traffic_cb=None):
+        ds_cfg = _tp_load_ds() if _tp_load_ds else {}
+        ds_key = (ds_cfg.get("api_key") or "").strip()
+        raw_key = (api_key or "").strip()
+
+        # Если передан ключ вида sk-... или в профиле сохранён токен DeepSeek — идём через DeepSeek
+        active_ds_key = raw_key if raw_key.startswith("sk-") else ds_key
+        if active_ds_key:
+            if media_path and not prompt:
+                return "[DeepSeek] Расшифровка аудио/видео напрямую не поддерживается текстовой моделью DeepSeek."
+            sys_p = (
+                "Ты встроенный ИИ-ассистент в мессенджере TelePulse AI. "
+                "Отвечай чётко, естественно и строго по задаче пользователя на русском языке."
+            )
+            eff_cfg = dict(ds_cfg)
+            eff_cfg["api_key"] = active_ds_key
+            res = _tp_ds_sync([{"role": "system", "content": sys_p}, {"role": "user", "content": str(prompt)}], eff_cfg, max_tokens=1024)
+            if res.get("ok"):
+                if traffic_cb:
+                    try:
+                        tok = (res.get("usage") or {}).get("total_tokens", 0)
+                        traffic_cb(len(str(prompt)), len(res.get("text", "")) + int(tok or 0))
+                    except Exception:
+                        pass
+                return res.get("text", "")
+            return f"Ошибка DeepSeek: {res.get('error')}"
+
+        return _tp_orig_ask_gemini(api_key, prompt, media_path=media_path, mime_type=mime_type, traffic_cb=traffic_cb)
+
+# 2. Актуальный статус онлайна в локальном времени с учётом живых UserUpdate событий
+if "fmt_status" in globals() and _tp_fmt_user_status is not None:
+    _tp_orig_fmt_status = fmt_status
+
+    def fmt_status(ent):
+        try:
+            txt, _is_on = _tp_fmt_user_status(ent)
+            if txt:
+                return txt
+        except Exception:
+            pass
+        return _tp_orig_fmt_status(ent)
+
+# 3. Аватарки из кэша + оригинальная палитра цветов Telegram
+if "make_avatar" in globals():
+    _tp_orig_make_avatar = make_avatar
+
+    def make_avatar(eid, title, size=48):
+        try:
+            # Проверяем дисковый кэш аватарок по eid
+            if _tp_avatars_dir is not None and eid:
+                adir = _tp_avatars_dir()
+                prefix = f"{eid}_"
+                for fn in os.listdir(adir):
+                    if fn.startswith(prefix) and fn.endswith(".jpg"):
+                        fp = os.path.join(adir, fn)
+                        if os.path.getsize(fp) > 0:
+                            with open(fp, "rb") as _af:
+                                b64 = _tp_b64.b64encode(_af.read()).decode("ascii")
+                            return ft.Container(
+                                width=size,
+                                height=size,
+                                border_radius=size // 2,
+                                clip_behavior=ft.ClipBehavior.HARD_EDGE,
+                                content=ft.Image(src_base64=b64, width=size, height=size, fit=ft.ImageFit.COVER),
+                            )
+            # Если локальный файл av_path(eid) существует — используем его
+            if "av_path" in globals():
+                ap = av_path(eid)
+                if ap and os.path.exists(ap) and os.path.getsize(ap) > 0:
+                    with open(ap, "rb") as _af:
+                        b64 = _tp_b64.b64encode(_af.read()).decode("ascii")
+                    return ft.Container(
+                        width=size,
+                        height=size,
+                        border_radius=size // 2,
+                        clip_behavior=ft.ClipBehavior.HARD_EDGE,
+                        content=ft.Image(src_base64=b64, width=size, height=size, fit=ft.ImageFit.COVER),
+                    )
+        except Exception:
+            pass
+
+        # Цветная заглушка в палитре Telegram с инициалами
+        try:
+            palette = ["#E17076", "#FAA774", "#A695E7", "#7BC862", "#6EC9CB", "#65AADD", "#EE7AAE"]
+            bg = palette[abs(int(eid or 0)) % len(palette)]
+            parts = (str(title or "?").strip()).split()
+            initials = "".join(p[0].upper() for p in parts[:2]) or "?"
+            return ft.Container(
+                width=size,
+                height=size,
+                border_radius=size // 2,
+                bgcolor=bg,
+                alignment=ft.alignment.center,
+                content=ft.Text(initials, color="#FFFFFF", size=max(12, int(size * 0.38)), weight=ft.FontWeight.BOLD),
+            )
+        except Exception:
+            return _tp_orig_make_avatar(eid, title, size=size)
+
+# 4. Синхронизация DeepSeek токена с конфигом app_core.py, живое обновление чатов и меню вложений
+if "main" in globals():
+    _tp_orig_main = main
+
+    async def main(page: ft.Page):
+        # Подставляем сохранённый DeepSeek токен в gemini_key, чтобы все проверки "if cfg.get('gemini_key')" в app_core.py проходили!
+        if "load_cfg" in globals() and _tp_load_ds is not None:
+            _orig_load_cfg = load_cfg
+
+            def load_cfg():
+                c = _orig_load_cfg()
+                ds_k = (_tp_load_ds().get("api_key") or "").strip()
+                if ds_k and not (c.get("gemini_key") or "").strip().startswith("sk-"):
+                    c["gemini_key"] = ds_k
+                return c
+
+            globals()["load_cfg"] = load_cfg
+
+        if "save_cfg" in globals() and _tp_save_ds is not None:
+            _orig_save_cfg = save_cfg
+
+            def save_cfg(c):
+                _orig_save_cfg(c)
+                gk = (c.get("gemini_key") or "").strip()
+                if gk.startswith("sk-") and _tp_load_ds is not None:
+                    cur = _tp_load_ds()
+                    if cur.get("api_key") != gk:
+                        cur["api_key"] = gk
+                        _tp_save_ds(cur)
+
+            globals()["save_cfg"] = save_cfg
+
+        # Запускаем оригинальный main(page)
+        await _tp_orig_main(page)
+
+        # Подписываем интерфейс на мгновенные события Telethon (новые сообщения, удаления, статусы)
+        if _tp_reg_hook is not None:
+            _debounce = {"last_dialogs": 0.0, "last_chat": 0.0, "av_bg_started": False}
+
+            async def _on_rt_event(ev_type: str, payload: dict):
+                now = _tp_time.time()
+                # Обновляем список чатов (не чаще раза в 0.5 сек при пачке сообщений)
+                if ev_type in ("new_message", "edited", "deleted", "user_status"):
+                    if "load_dialogs" in globals() and (now - _debounce["last_dialogs"]) > 0.5:
+                        _debounce["last_dialogs"] = now
+                        try:
+                            await load_dialogs()
+                        except Exception:
+                            pass
+
+                # Если сейчас открыт конкретный чат — обновляем переписку мгновенно
+                if ev_type in ("new_message", "edited", "deleted", "user_status"):
+                    if "open_chat" in globals() and "state" in globals():
+                        cur_dlg = state.get("chat")
+                        if cur_dlg is not None and (now - _debounce["last_chat"]) > 0.4:
+                            _debounce["last_chat"] = now
+                            try:
+                                await open_chat(cur_dlg)
+                            except Exception:
+                                pass
+
+                # Фоновая докачка недостающих аватарок для диалогов (чтобы аватарки были у всех)
+                if not _debounce["av_bg_started"] and "state" in globals() and "av_path" in globals():
+                    tg = state.get("tg")
+                    dialogs = state.get("dialogs") or []
+                    if tg is not None and dialogs:
+                        _debounce["av_bg_started"] = True
+
+                        async def _bg_fetch_avatars():
+                            updated_any = False
+                            for d in list(dialogs)[:50]:
+                                ent = getattr(d, "entity", None)
+                                if ent is None or getattr(ent, "photo", None) is None:
+                                    continue
+                                p = av_path(ent.id)
+                                if not os.path.exists(p) or os.path.getsize(p) == 0:
+                                    try:
+                                        res = await tg.download_profile_photo(ent, file=p, download_big=False)
+                                        if res and os.path.exists(p):
+                                            updated_any = True
+                                        await asyncio.sleep(0.15)
+                                    except Exception:
+                                        pass
+                            if updated_any and "load_dialogs" in globals():
+                                try:
+                                    await load_dialogs()
+                                except Exception:
+                                    pass
+
+                        page.run_task(_bg_fetch_avatars)
+
+            _tp_reg_hook(_on_rt_event)
+
+        # Добавляем плавающую кнопку быстрого меню вложений (Галерея / Файлы Finder) в окно чата
+        if _tp_open_attach_menu is not None and "state" in globals():
+            def _open_media_sheet(e):
+                tg = state.get("tg")
+                cur_chat = state.get("chat")
+                if tg is None or cur_chat is None:
+                    if _tp_banner:
+                        _tp_banner(page, "Сначала открой чат", "Выбери диалог, чтобы прикрепить фото или файл.", accent="#FAA774")
+                    return
+                target_id = getattr(cur_chat, "id", None) or getattr(getattr(cur_chat, "entity", None), "id", None)
+                _tp_open_attach_menu(page, tg, target_id)
+
+            attach_fab = ft.Container(
+                bottom=76,
+                right=14,
+                bgcolor="#2C2C2E",
+                border=ft.border.all(1, "#444448"),
+                border_radius=20,
+                padding=ft.padding.symmetric(horizontal=11, vertical=7),
+                content=ft.GestureDetector(
+                    on_tap=_open_media_sheet,
+                    content=ft.Row(
+                        [
+                            ft.Icon(ft.Icons.ATTACH_FILE, color="#FFFFFF", size=17),
+                            ft.Text("Медиа / Файл", color="#FFFFFF", size=12, weight=ft.FontWeight.BOLD),
+                        ],
+                        spacing=4,
+                        tight=True,
+                    ),
+                ),
+            )
+            page.overlay.append(attach_fab)
+            page.update()

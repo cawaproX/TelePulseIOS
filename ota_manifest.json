@@ -1,6 +1,6 @@
 {
-  "version": "1.0.6",
-  "notes": "Add realtime MTProto engine, TTL deleted archive, notifications settings, metadata cache and media picker",
+  "version": "1.0.7",
+  "notes": "Connect DeepSeek to all AI buttons, add realtime chat/online sync, avatar cache and media/file sheet",
   "files": [
     "app_core.py",
     "qr_auth.py",
