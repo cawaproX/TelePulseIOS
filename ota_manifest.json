@@ -1,15 +1,16 @@
 {
-  "version": "1.1.7",
-  "notes": "Фикс запуска без page.overlay.append",
+  "version": "1.2.0",
+  "notes": "Восстановлена рабочая версия ИИ (VoidLuv 63 модели + баланс токенов) до правок QR",
   "files": [
     "app_core.py",
-    "qr_auth.py",
-    "deepseek_client.py",
-    "profile_panel.py",
-    "ota_updater.py",
     "archive_buffer.py",
-    "tg_metadata.py",
+    "deepseek_client.py",
+    "main.py",
+    "ota_config.py",
+    "ota_updater.py",
+    "profile_panel.py",
+    "qr_auth.py",
     "realtime_engine.py",
-    "ota_config.py"
+    "tg_metadata.py"
   ]
 }
