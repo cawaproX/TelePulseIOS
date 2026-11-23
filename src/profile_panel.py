@@ -1,0 +1,265 @@
+import asyncio
+import base64
+import io
+import flet as ft
+from deepseek_client import ask_deepseek, load_deepseek_config, save_deepseek_config
+from ota_updater import (
+    check_for_updates,
+    download_update,
+    get_local_version,
+    install_staged_update,
+)
+from qr_auth import SESSION_STATE
+
+
+def attach_profile_and_ai_overlay(page: ft.Page, on_authorized_callback=None, reload_callback=None):
+    state = {
+        "me": None,
+        "manifest": None,
+    }
+
+    mini_avatar_slot = ft.Container(
+        width=36,
+        height=36,
+        border_radius=18,
+        bgcolor="#2C2C2E",
+        alignment=ft.alignment.center,
+        content=ft.Icon(ft.Icons.PERSON, color="#FFFFFF", size=20),
+    )
+
+    big_avatar_slot = ft.Container(
+        width=70,
+        height=70,
+        border_radius=35,
+        bgcolor="#2C2C2E",
+        alignment=ft.alignment.center,
+        content=ft.Icon(ft.Icons.PERSON, color="#FFFFFF", size=34),
+    )
+
+    name_text = ft.Text("Загрузка профиля...", size=17, weight=ft.FontWeight.BOLD, color="#FFFFFF")
+    meta_text = ft.Text("", size=12, color="#AAAAAA", text_align=ft.TextAlign.CENTER)
+
+    # --- Блок DeepSeek ---
+    cfg = load_deepseek_config()
+    ds_key_input = ft.TextField(
+        label="DeepSeek API Token",
+        hint_text="sk-...",
+        value=cfg.get("api_key", ""),
+        password=True,
+        can_reveal_password=True,
+        border_radius=12,
+        text_size=13,
+    )
+    ds_model_dd = ft.Dropdown(
+        label="Модель DeepSeek",
+        value=cfg.get("model", "deepseek-chat"),
+        border_radius=12,
+        options=[
+            ft.dropdown.Option("deepseek-chat", "deepseek-chat (V3)"),
+            ft.dropdown.Option("deepseek-reasoner", "deepseek-reasoner (R1)"),
+        ],
+    )
+    ds_status = ft.Text("", size=12, color="#AAAAAA", text_align=ft.TextAlign.CENTER)
+
+    # --- Блок OTA-обновлений ---
+    ota_status = ft.Text(f"Текущая версия: v{get_local_version()}", size=12, color="#CCCCCC", text_align=ft.TextAlign.CENTER)
+    ota_dl_btn = ft.ElevatedButton("Загрузить", visible=False, expand=True)
+    ota_inst_btn = ft.ElevatedButton("Установить", visible=False, expand=True)
+
+    def _close_modal(e=None):
+        if modal_backdrop in page.overlay:
+            page.overlay.remove(modal_backdrop)
+        page.update()
+
+    def _save_ds(e=None):
+        save_deepseek_config({
+            "api_key": (ds_key_input.value or "").strip(),
+            "model": ds_model_dd.value or "deepseek-chat",
+            "enabled": True,
+        })
+        ds_status.value = "Токен и модель DeepSeek сохранены."
+        ds_status.color = "#06D6A0"
+        page.update()
+
+    async def _test_ds_worker():
+        _save_ds()
+        ds_status.value = "Проверка токена DeepSeek..."
+        ds_status.color = "#FFD166"
+        page.update()
+        res = await ask_deepseek("Ответь одним словом: ОК", max_tokens=16)
+        if res.get("ok"):
+            tok = (res.get("usage") or {}).get("total_tokens", "?")
+            ds_status.value = f"Работает! Ответ: {res['text'].strip()} (токенов: {tok})"
+            ds_status.color = "#06D6A0"
+        else:
+            ds_status.value = f"Ошибка: {res.get('error')}"
+            ds_status.color = "#FF6B6B"
+        page.update()
+
+    async def _ota_check_worker():
+        ota_status.value = "Проверка обновлений..."
+        ota_status.color = "#FFD166"
+        ota_dl_btn.visible = False
+        ota_inst_btn.visible = False
+        page.update()
+
+        res = await check_for_updates()
+        if not res.get("ok"):
+            ota_status.value = f"Ошибка проверки: {res.get('error')}"
+            ota_status.color = "#FF6B6B"
+        elif res.get("has_update"):
+            state["manifest"] = res
+            ota_status.value = f"Найдена v{res['remote_version']}: {res.get('notes') or 'без описания'}"
+            ota_status.color = "#06D6A0"
+            ota_dl_btn.visible = True
+        else:
+            ota_status.value = f"Установлена последняя версия (v{res['local_version']})."
+            ota_status.color = "#AAAAAA"
+        page.update()
+
+    async def _ota_download_worker():
+        if not state.get("manifest"):
+            return
+        ota_status.value = "Загрузка файлов..."
+        ota_status.color = "#FFD166"
+        page.update()
+        dl = await download_update(state["manifest"])
+        if dl.get("ok"):
+            ota_status.value = f"Загружено файлов: {dl['count']}. Нажми «Установить»."
+            ota_status.color = "#06D6A0"
+            ota_dl_btn.visible = False
+            ota_inst_btn.visible = True
+        else:
+            ota_status.value = dl.get("error", "Ошибка загрузки")
+            ota_status.color = "#FF6B6B"
+        page.update()
+
+    async def _ota_install_worker():
+        inst = install_staged_update()
+        if inst.get("ok"):
+            ota_status.value = f"Установлено v{inst['version']}! Перезапуск..."
+            ota_status.color = "#06D6A0"
+            page.update()
+            await asyncio.sleep(0.5)
+            _close_modal()
+            if reload_callback:
+                await reload_callback()
+        else:
+            ota_status.value = inst.get("error", "Ошибка установки")
+            ota_status.color = "#FF6B6B"
+            page.update()
+
+    ota_dl_btn.on_click = lambda e: page.run_task(_ota_download_worker)
+    ota_inst_btn.on_click = lambda e: page.run_task(_ota_install_worker)
+
+    modal_card = ft.Container(
+        width=340,
+        bgcolor="#1C1C1E",
+        border_radius=20,
+        padding=ft.padding.all(16),
+        content=ft.Column(
+            [
+                ft.Row(
+                    [
+                        ft.Text("Профиль и Настройки", size=16, weight=ft.FontWeight.BOLD, color="#FFFFFF"),
+                        ft.IconButton(icon=ft.Icons.CLOSE, icon_color="#AAAAAA", on_click=_close_modal),
+                    ],
+                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                ),
+                big_avatar_slot,
+                name_text,
+                meta_text,
+                ft.Divider(color="#333336"),
+                ds_key_input,
+                ds_model_dd,
+                ft.Row(
+                    [
+                        ft.ElevatedButton("Сохранить", on_click=_save_ds, expand=True),
+                        ft.ElevatedButton("Проверить", on_click=lambda e: page.run_task(_test_ds_worker), expand=True),
+                    ],
+                    spacing=8,
+                ),
+                ds_status,
+                ft.Divider(color="#333336"),
+                ft.Text("Обновления по воздуху (OTA)", size=14, weight=ft.FontWeight.BOLD, color="#FFFFFF"),
+                ota_status,
+                ft.Row(
+                    [
+                        ft.ElevatedButton("Проверить", on_click=lambda e: page.run_task(_ota_check_worker), expand=True),
+                        ota_dl_btn,
+                        ota_inst_btn,
+                    ],
+                    spacing=8,
+                ),
+            ],
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            spacing=8,
+            scroll=ft.ScrollMode.AUTO,
+            tight=True,
+        ),
+    )
+
+    modal_backdrop = ft.Container(
+        content=modal_card,
+        bgcolor="#CC000000",
+        alignment=ft.alignment.center,
+        expand=True,
+    )
+
+    def _open_modal(e=None):
+        if modal_backdrop not in page.overlay:
+            page.overlay.append(modal_backdrop)
+        page.update()
+
+    profile_btn = ft.Container(
+        top=52,
+        left=62,
+        visible=False,
+        content=ft.GestureDetector(on_tap=_open_modal, content=mini_avatar_slot),
+    )
+    page.overlay.append(profile_btn)
+    page.update()
+
+    async def _load_profile_loop():
+        for _ in range(90):
+            client = SESSION_STATE.get("client")
+            if client is not None:
+                try:
+                    if client.is_connected() and await client.is_user_authorized():
+                        if on_authorized_callback:
+                            on_authorized_callback()
+                        me = await client.get_me()
+                        state["me"] = me
+                        full_name = " ".join(x for x in [me.first_name, me.last_name] if x) or "Пользователь"
+                        uname = f"@{me.username}" if getattr(me, "username", None) else "без username"
+                        phone = f"+{me.phone}" if getattr(me, "phone", None) else ""
+                        name_text.value = full_name
+                        meta_text.value = f"{uname} • {phone}\nID: {me.id}".strip(" •")
+
+                        initials = "".join(p[0].upper() for p in full_name.split()[:2]) or "Я"
+                        mini_avatar_slot.content = ft.Text(initials, color="#FFFFFF", size=14, weight=ft.FontWeight.BOLD)
+                        big_avatar_slot.content = ft.Text(initials, color="#FFFFFF", size=24, weight=ft.FontWeight.BOLD)
+                        profile_btn.visible = True
+                        page.update()
+
+                        try:
+                            buf = io.BytesIO()
+                            res = await client.download_profile_photo(me, file=buf)
+                            raw = buf.getvalue()
+                            if res and raw:
+                                b64 = base64.b64encode(raw).decode("ascii")
+                                mini_avatar_slot.content = ft.Image(
+                                    src_base64=b64, width=36, height=36, fit=ft.ImageFit.COVER, border_radius=18
+                                )
+                                big_avatar_slot.content = ft.Image(
+                                    src_base64=b64, width=70, height=70, fit=ft.ImageFit.COVER, border_radius=35
+                                )
+                                page.update()
+                        except Exception:
+                            pass
+                        return
+                except Exception:
+                    pass
+            await asyncio.sleep(1.0)
+
+    page.run_task(_load_profile_loop)

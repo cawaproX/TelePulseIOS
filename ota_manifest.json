@@ -1,0 +1,11 @@
+{
+  "version": "1.0.0",
+  "notes": "Базовая версия с поддержкой OTA-обновлений",
+  "files": [
+    "app_core.py",
+    "qr_auth.py",
+    "deepseek_client.py",
+    "profile_panel.py",
+    "ota_updater.py"
+  ]
+}

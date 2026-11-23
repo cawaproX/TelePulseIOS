@@ -1,9 +1,32 @@
 import ast
+import asyncio
+import importlib
 import inspect
+import logging
 import os
+import shutil
+import sys
 import traceback
 import flet as ft
-from qr_auth import install_session_tracker, attach_qr_login_overlay, SESSION_STATE
+
+
+def _ota_dir() -> str:
+    base = os.getenv("FLET_APP_STORAGE_DATA") or os.path.expanduser("~/Documents")
+    return os.path.join(base, "ota_current")
+
+
+def _activate_ota_path():
+    od = _ota_dir()
+    if os.path.isdir(od):
+        if od in sys.path:
+            sys.path.remove(od)
+        sys.path.insert(0, od)
+
+
+def _purge_hot_modules():
+    for name in ("app_core", "qr_auth", "deepseek_client", "profile_panel", "ota_updater"):
+        sys.modules.pop(name, None)
+    importlib.invalidate_caches()
 
 
 def _install_flet_028_compat():
@@ -47,6 +70,7 @@ def _install_flet_028_compat():
         setattr(ft, "run", ft.app)
 
     aliases = [
+        ("Button", "ElevatedButton"),
         ("BoxFit", "ImageFit"),
         ("ControlState", "MaterialState"),
         ("Icons", "icons"),
@@ -62,105 +86,145 @@ def _install_flet_028_compat():
                 pass
 
 
-def _install_telethon_tracker():
-    try:
-        from telethon import TelegramClient
-        if getattr(TelegramClient, "_tp_patched", False):
+def _install_page_compat(page: ft.Page):
+    if not hasattr(page, "show_dialog") and hasattr(page, "open"):
+        page.show_dialog = page.open
+    if not hasattr(page, "pop_dialog") and hasattr(page, "close"):
+        page.pop_dialog = page.close
+
+
+def _install_runtime_error_popup(page: ft.Page):
+    shown = {"active": False}
+
+    def _show_error(title: str, details: str):
+        if shown["active"]:
             return
-        orig_init = TelegramClient.__init__
+        shown["active"] = True
 
-        def _wrapped_init(self, session, *args, **kwargs):
-            if isinstance(session, str):
-                SESSION_STATE["session_path"] = session
-            SESSION_STATE["client"] = self
-            return orig_init(self, session, *args, **kwargs)
+        def _dismiss(e=None):
+            shown["active"] = False
+            if err_box in page.overlay:
+                page.overlay.remove(err_box)
+            page.update()
 
-        TelegramClient.__init__ = _wrapped_init
-        TelegramClient._tp_patched = True
+        err_box = ft.Container(
+            content=ft.Container(
+                width=340,
+                bgcolor="#2B1111",
+                border_radius=16,
+                padding=ft.padding.all(14),
+                content=ft.Column(
+                    [
+                        ft.Row(
+                            [
+                                ft.Text(title, color="#FF6B6B", size=15, weight=ft.FontWeight.BOLD),
+                                ft.IconButton(icon=ft.Icons.CLOSE, icon_color="#FFFFFF", on_click=_dismiss),
+                            ],
+                            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                        ),
+                        ft.Container(
+                            height=260,
+                            content=ft.Column(
+                                [ft.Text(details, color="#FFFFFF", size=11, selectable=True)],
+                                scroll=ft.ScrollMode.AUTO,
+                            ),
+                        ),
+                    ],
+                    tight=True,
+                    spacing=6,
+                ),
+            ),
+            bgcolor="#AA000000",
+            alignment=ft.alignment.center,
+            expand=True,
+        )
+        page.overlay.append(err_box)
+        page.update()
+
+    try:
+        loop = asyncio.get_running_loop()
+
+        def _loop_err_handler(_loop, context):
+            exc = context.get("exception")
+            if exc is not None:
+                tb = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+                _show_error("Ошибка при действии:", tb)
+
+        loop.set_exception_handler(_loop_err_handler)
     except Exception:
         pass
 
+    class _LogErrHandler(logging.Handler):
+        def emit(self, record):
+            if record.levelno >= logging.ERROR and record.exc_info:
+                tb = "".join(traceback.format_exception(*record.exc_info))
+                _show_error("Ошибка интерфейса:", tb)
 
-def _audit_all_flet_calls(app_path: str) -> list[str]:
-    with open(app_path, "r", encoding="utf-8") as f:
-        tree = ast.parse(f.read(), filename=app_path)
-
-    errors = []
-    seen = set()
-
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Attribute):
-            continue
-        chain = []
-        cur = node
-        while isinstance(cur, ast.Attribute):
-            chain.append(cur.attr)
-            cur = cur.value
-        if isinstance(cur, ast.Name) and cur.id == "ft":
-            chain.reverse()
-            obj = ft
-            for idx, part in enumerate(chain):
-                if not hasattr(obj, part):
-                    path_str = "ft." + ".".join(chain[: idx + 1])
-                    key = (node.lineno, path_str)
-                    if key not in seen:
-                        seen.add(key)
-                        errors.append(f"Строка {node.lineno}: нет {path_str}")
-                    break
-                obj = getattr(obj, part)
-
-    errors.sort(key=lambda s: int(s.split()[1].rstrip(":")))
-    return errors
+    root_logger = logging.getLogger()
+    if not any(isinstance(h, _LogErrHandler) for h in root_logger.handlers):
+        root_logger.addHandler(_LogErrHandler())
 
 
 async def _boot(page: ft.Page):
-    install_session_tracker()
     _install_flet_028_compat()
-    _install_telethon_tracker()
+    _install_page_compat(page)
+    _install_runtime_error_popup(page)
 
-    app_core_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "app_core.py")
-    if os.path.exists(app_core_path):
-        issues = _audit_all_flet_calls(app_core_path)
-        if issues:
-            page.bgcolor = "#111111"
-            page.scroll = ft.ScrollMode.AUTO
-            page.clean()
-            page.add(
-                ft.SafeArea(
-                    ft.Column([
-                        ft.Text(
-                            f"Найдено несовместимостей с Flet 0.28.3: {len(issues)}",
-                            color="orange",
-                            size=18,
-                            weight=ft.FontWeight.BOLD,
-                        ),
-                        ft.Text("\n".join(issues), color="white", size=13, selectable=True),
-                    ])
-                )
-            )
-            page.update()
-            return
+    async def _launch_core():
+        # Закрываем старый клиент перед горячей перезагрузкой, чтобы не заблокировать .session
+        old_qr = sys.modules.get("qr_auth")
+        if old_qr is not None:
+            old_cl = old_qr.SESSION_STATE.get("client")
+            if old_cl is not None:
+                try:
+                    await old_cl.disconnect()
+                except Exception:
+                    pass
 
-    captured = {}
-    orig_app = ft.app
-    orig_run = getattr(ft, "run", None)
+        _purge_hot_modules()
+        _activate_ota_path()
 
-    def _fake_app(*args, **kwargs):
-        target = kwargs.get("target") or (args[0] if args else None)
-        captured["target"] = target
+        import qr_auth
+        import profile_panel
+        import ota_updater
 
-    ft.app = _fake_app
-    if orig_run is not None:
-        ft.run = _fake_app
+        qr_auth.install_session_tracker()
 
-    try:
-        import app_core
+        try:
+            from telethon import TelegramClient
+            if not getattr(TelegramClient, "_tp_patched", False):
+                orig_init = TelegramClient.__init__
 
-        target = captured.get("target") or getattr(app_core, "main", None)
-        if not target:
-            raise RuntimeError("Функция main(page) не найдена в app_core.py")
+                def _wrapped_init(self, session, *args, **kwargs):
+                    if isinstance(session, str):
+                        qr_auth.SESSION_STATE["session_path"] = session
+                    qr_auth.SESSION_STATE["client"] = self
+                    return orig_init(self, session, *args, **kwargs)
 
-        async def _launch_core():
+                TelegramClient.__init__ = _wrapped_init
+                TelegramClient._tp_patched = True
+        except Exception:
+            pass
+
+        captured = {}
+        orig_app = ft.app
+        orig_run = getattr(ft, "run", None)
+
+        def _fake_app(*args, **kwargs):
+            target = kwargs.get("target") or (args[0] if args else None)
+            captured["target"] = target
+
+        ft.app = _fake_app
+        if orig_run is not None:
+            ft.run = _fake_app
+
+        try:
+            import app_core
+
+            target = captured.get("target") or getattr(app_core, "main", None)
+            if not target:
+                raise RuntimeError("Функция main(page) не найдена в app_core.py")
+
             page.clean()
             page.overlay.clear()
             if inspect.iscoroutinefunction(target):
@@ -169,10 +233,32 @@ async def _boot(page: ft.Page):
                 res = target(page)
                 if inspect.isawaitable(res):
                     await res
-            attach_qr_login_overlay(page, _launch_core)
 
+            hide_qr = qr_auth.attach_qr_login_overlay(page, _launch_core)
+            profile_panel.attach_profile_and_ai_overlay(
+                page,
+                on_authorized_callback=hide_qr,
+                reload_callback=_launch_core,
+            )
+            ota_updater.attach_ota_startup_check(page, _launch_core)
+        finally:
+            ft.app = orig_app
+            if orig_run is not None:
+                ft.run = orig_run
+
+    try:
         await _launch_core()
     except Exception:
+        # Автооткат, если упало именно OTA-обновление
+        od = _ota_dir()
+        if os.path.isdir(od):
+            shutil.rmtree(od, ignore_errors=True)
+            try:
+                await _launch_core()
+                return
+            except Exception:
+                pass
+
         page.bgcolor = "#111111"
         page.scroll = ft.ScrollMode.AUTO
         page.clean()
@@ -185,10 +271,6 @@ async def _boot(page: ft.Page):
             )
         )
         page.update()
-    finally:
-        ft.app = orig_app
-        if orig_run is not None:
-            ft.run = orig_run
 
 
 if __name__ == "__main__":
