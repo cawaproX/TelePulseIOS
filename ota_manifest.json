@@ -1,6 +1,6 @@
 {
-  "version": "1.0.7",
-  "notes": "Connect DeepSeek to all AI buttons, add realtime chat/online sync, avatar cache and media/file sheet",
+  "version": "1.0.8",
+  "notes": "Add VoidLuv /v1 model browser (all 63 models + token rates) and token spend tracker",
   "files": [
     "app_core.py",
     "qr_auth.py",

@@ -1,21 +1,25 @@
-import importlib, sys
-for _mod_name in ("archive_buffer", "tg_metadata", "realtime_engine"):
+import asyncio
+import base64
+import gc
+import importlib
+import io
+import sys
+import flet as ft
+
+for _mod_name in ("archive_buffer", "tg_metadata", "realtime_engine", "deepseek_client"):
     if _mod_name in sys.modules:
         try:
             importlib.reload(sys.modules[_mod_name])
         except Exception:
             pass
-from realtime_engine import (
-    open_deleted_archive_modal,
-    open_notify_settings_modal,
-    start_realtime_engine,
+
+from deepseek_client import (
+    ask_deepseek,
+    fetch_available_models,
+    get_model_cost_hint,
+    load_deepseek_config,
+    save_deepseek_config,
 )
-import gc
-import asyncio
-import base64
-import io
-import flet as ft
-from deepseek_client import ask_deepseek, load_deepseek_config, save_deepseek_config
 from ota_updater import (
     check_for_updates,
     download_update,
@@ -23,6 +27,11 @@ from ota_updater import (
     install_staged_update,
 )
 from qr_auth import SESSION_STATE
+from realtime_engine import (
+    open_deleted_archive_modal,
+    open_notify_settings_modal,
+    start_realtime_engine,
+)
 
 
 def _find_active_client():
@@ -67,26 +76,74 @@ def attach_profile_and_ai_overlay(page: ft.Page, on_authorized_callback=None, re
     name_text = ft.Text("Загрузка профиля...", size=17, weight=ft.FontWeight.BOLD, color="#FFFFFF")
     meta_text = ft.Text("", size=12, color="#AAAAAA", text_align=ft.TextAlign.CENTER)
 
-    # --- Блок DeepSeek ---
+    # --- Блок AI / DeepSeek (VoidLuv / OpenAI-совместимый шлюз) ---
     cfg = load_deepseek_config()
+    ds_url_input = ft.TextField(
+        label="API Base URL",
+        hint_text="https://api.voidluv.com/v1",
+        value=cfg.get("base_url", "https://api.voidluv.com/v1"),
+        border_radius=12,
+        text_size=12,
+    )
     ds_key_input = ft.TextField(
-        label="DeepSeek API Token",
-        hint_text="sk-...",
+        label="API Token (gw_sk_... / sk-...)",
+        hint_text="Вставь ключ от продавца",
         value=cfg.get("api_key", ""),
         password=True,
         can_reveal_password=True,
         border_radius=12,
         text_size=13,
     )
-    ds_model_dd = ft.Dropdown(
-        label="Модель DeepSeek",
-        value=cfg.get("model", "deepseek-chat"),
+
+    initial_model = cfg.get("model", "deepseek-v4.1-flash")
+    ds_model_input = ft.TextField(
+        label="Выбранная модель",
+        value=initial_model,
         border_radius=12,
+        text_size=13,
+    )
+    model_cost_lbl = ft.Text(
+        f"Тариф модели: {get_model_cost_hint(initial_model)}",
+        size=11,
+        color="#7BC862",
+        text_align=ft.TextAlign.CENTER,
+    )
+
+    def _on_dropdown_change(e):
+        val = (ds_models_dd.value or "").strip()
+        if val:
+            ds_model_input.value = val
+            model_cost_lbl.value = f"Тариф модели: {get_model_cost_hint(val)}"
+            page.update()
+
+    def _on_model_text_change(e):
+        val = (ds_model_input.value or "").strip()
+        model_cost_lbl.value = f"Тариф модели: {get_model_cost_hint(val)}"
+        page.update()
+
+    ds_model_input.on_change = _on_model_text_change
+
+    ds_models_dd = ft.Dropdown(
+        label="Список моделей сервера (нажми «Загрузить все»)",
+        value=initial_model,
+        border_radius=12,
+        on_change=_on_dropdown_change,
         options=[
-            ft.dropdown.Option("deepseek-chat", "deepseek-chat (V3)"),
-            ft.dropdown.Option("deepseek-reasoner", "deepseek-reasoner (R1)"),
+            ft.dropdown.Option("deepseek-v4.1-flash", f"deepseek-v4.1-flash — {get_model_cost_hint('deepseek-v4.1-flash')}"),
+            ft.dropdown.Option("deepseek-v4-pro", f"deepseek-v4-pro — {get_model_cost_hint('deepseek-v4-pro')}"),
+            ft.dropdown.Option("deepseek-v4-flash", f"deepseek-v4-flash — {get_model_cost_hint('deepseek-v4-flash')}"),
         ],
     )
+
+    def _format_balance_line() -> str:
+        c = load_deepseek_config()
+        budget = int(c.get("token_budget") or 2000000)
+        spent = int(c.get("tokens_spent") or 0)
+        left = max(0, budget - spent)
+        last_t = int(c.get("last_request_tokens") or 0)
+        return f"Расход: {spent:,} / Остаток из 2М: {left:,} (посл.: {last_t})".replace(",", " ")
+
+    balance_lbl = ft.Text(_format_balance_line(), size=11, color="#CCCCCC", text_align=ft.TextAlign.CENTER)
     ds_status = ft.Text("", size=12, color="#AAAAAA", text_align=ft.TextAlign.CENTER)
 
     # --- Блок OTA-обновлений ---
@@ -100,24 +157,63 @@ def attach_profile_and_ai_overlay(page: ft.Page, on_authorized_callback=None, re
         page.update()
 
     def _save_ds(e=None):
-        save_deepseek_config({
+        cur = load_deepseek_config()
+        cur.update({
+            "base_url": (ds_url_input.value or "https://api.voidluv.com/v1").strip(),
             "api_key": (ds_key_input.value or "").strip(),
-            "model": ds_model_dd.value or "deepseek-chat",
+            "model": (ds_model_input.value or "deepseek-v4.1-flash").strip(),
             "enabled": True,
         })
-        ds_status.value = "Токен и модель DeepSeek сохранены."
+        save_deepseek_config(cur)
+        balance_lbl.value = _format_balance_line()
+        ds_status.value = "Настройки ИИ и токен сохранены."
         ds_status.color = "#06D6A0"
+        page.update()
+
+    def _reset_counter(e=None):
+        cur = load_deepseek_config()
+        cur["tokens_spent"] = 0
+        cur["last_request_tokens"] = 0
+        save_deepseek_config(cur)
+        balance_lbl.value = _format_balance_line()
+        ds_status.value = "Счётчик расхода токенов сброшен."
+        ds_status.color = "#AAAAAA"
+        page.update()
+
+    async def _load_all_models_worker():
+        _save_ds()
+        ds_status.value = "Загрузка списка всех моделей с сервера..."
+        ds_status.color = "#FFD166"
+        page.update()
+
+        res = await fetch_available_models()
+        if res.get("ok"):
+            models = res.get("models") or []
+            ds_models_dd.options = [
+                ft.dropdown.Option(m["id"], f"{m['id']} • {m['hint']}") for m in models
+            ]
+            cur_m = (ds_model_input.value or "").strip()
+            if any(m["id"] == cur_m for m in models):
+                ds_models_dd.value = cur_m
+            elif models:
+                ds_models_dd.value = models[0]["id"]
+            ds_status.value = f"Загружено моделей: {len(models)}. Выбери любую из списка!"
+            ds_status.color = "#06D6A0"
+        else:
+            ds_status.value = f"Ошибка списка моделей: {res.get('error')}"
+            ds_status.color = "#FF6B6B"
         page.update()
 
     async def _test_ds_worker():
         _save_ds()
-        ds_status.value = "Проверка токена DeepSeek..."
+        ds_status.value = "Проверка токена и модели..."
         ds_status.color = "#FFD166"
         page.update()
         res = await ask_deepseek("Ответь одним словом: ОК", max_tokens=16)
         if res.get("ok"):
-            tok = (res.get("usage") or {}).get("total_tokens", "?")
-            ds_status.value = f"Работает! Ответ: {res['text'].strip()} (токенов: {tok})"
+            spent_now = res.get("spent_now", "?")
+            balance_lbl.value = _format_balance_line()
+            ds_status.value = f"Работает! Ответ: {res['text'].strip()} (списано ~{spent_now} ток.)"
             ds_status.color = "#06D6A0"
         else:
             ds_status.value = f"Ошибка: {res.get('error')}"
@@ -181,7 +277,8 @@ def attach_profile_and_ai_overlay(page: ft.Page, on_authorized_callback=None, re
     ota_inst_btn.on_click = lambda e: page.run_task(_ota_install_worker)
 
     modal_card = ft.Container(
-        width=340,
+        width=350,
+        height=620,
         bgcolor="#1C1C1E",
         border_radius=20,
         padding=ft.padding.all(16),
@@ -198,15 +295,21 @@ def attach_profile_and_ai_overlay(page: ft.Page, on_authorized_callback=None, re
                 name_text,
                 meta_text,
                 ft.Divider(color="#333336"),
+                ds_url_input,
                 ds_key_input,
-                ds_model_dd,
+                ds_models_dd,
+                ds_model_input,
+                model_cost_lbl,
+                balance_lbl,
                 ft.Row(
                     [
+                        ft.ElevatedButton("Загрузить все", on_click=lambda e: page.run_task(_load_all_models_worker), expand=True),
                         ft.ElevatedButton("Сохранить", on_click=_save_ds, expand=True),
-                        ft.ElevatedButton("Проверить", on_click=lambda e: page.run_task(_test_ds_worker), expand=True),
+                        ft.ElevatedButton("Тест", on_click=lambda e: page.run_task(_test_ds_worker), expand=True),
                     ],
-                    spacing=8,
+                    spacing=6,
                 ),
+                ft.TextButton("Сбросить счётчик расхода", on_click=_reset_counter),
                 ds_status,
                 ft.Divider(color="#333336"),
                 ft.Row(
@@ -237,9 +340,8 @@ def attach_profile_and_ai_overlay(page: ft.Page, on_authorized_callback=None, re
                 ),
             ],
             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-            spacing=8,
+            spacing=7,
             scroll=ft.ScrollMode.AUTO,
-            tight=True,
         ),
     )
 
@@ -251,6 +353,9 @@ def attach_profile_and_ai_overlay(page: ft.Page, on_authorized_callback=None, re
     )
 
     def _open_modal(e=None):
+        balance_lbl.value = _format_balance_line()
+        if on_authorized_callback:
+            on_authorized_callback()
         if modal_backdrop not in page.overlay:
             page.overlay.append(modal_backdrop)
         page.update()
@@ -272,9 +377,6 @@ def attach_profile_and_ai_overlay(page: ft.Page, on_authorized_callback=None, re
                     if client.is_connected() and await client.is_user_authorized():
                         if on_authorized_callback:
                             on_authorized_callback()
-                        for _ov in list(page.overlay):
-                            if getattr(_ov, 'right', None) == 14 and getattr(_ov, 'top', None) == 52:
-                                page.overlay.remove(_ov)
                         start_realtime_engine(page, client)
                         me = await client.get_me()
                         state["me"] = me

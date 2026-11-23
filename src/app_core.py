@@ -2066,7 +2066,7 @@ if "ask_gemini_sync" in globals() and _tp_ds_sync is not None:
         raw_key = (api_key or "").strip()
 
         # Если передан ключ вида sk-... или в профиле сохранён токен DeepSeek — идём через DeepSeek
-        active_ds_key = raw_key if raw_key.startswith("sk-") else ds_key
+        active_ds_key = raw_key if (raw_key.startswith("sk-") or raw_key.startswith("gw_sk_")) else ds_key
         if active_ds_key:
             if media_path and not prompt:
                 return "[DeepSeek] Расшифровка аудио/видео напрямую не поддерживается текстовой моделью DeepSeek."
@@ -2170,7 +2170,7 @@ if "main" in globals():
             def load_cfg():
                 c = _orig_load_cfg()
                 ds_k = (_tp_load_ds().get("api_key") or "").strip()
-                if ds_k and not (c.get("gemini_key") or "").strip().startswith("sk-"):
+                if ds_k and not (c.get("gemini_key") or "").strip().startswith(("sk-", "gw_sk_")):
                     c["gemini_key"] = ds_k
                 return c
 
@@ -2182,7 +2182,7 @@ if "main" in globals():
             def save_cfg(c):
                 _orig_save_cfg(c)
                 gk = (c.get("gemini_key") or "").strip()
-                if gk.startswith("sk-") and _tp_load_ds is not None:
+                if gk.startswith(("sk-", "gw_sk_")) and _tp_load_ds is not None:
                     cur = _tp_load_ds()
                     if cur.get("api_key") != gk:
                         cur["api_key"] = gk
