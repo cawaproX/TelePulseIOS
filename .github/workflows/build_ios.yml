@@ -23,12 +23,16 @@ jobs:
           flutter-version: "3.29.2"
           channel: "stable"
 
-      - name: Установка Flet и Telethon
+      - name: Установка Flet и сборка wheel для pyaes
         run: |
-          pip install --upgrade pip
-          pip install "flet[all]==0.28.3" "telethon>=1.38.0" "certifi>=2024.8.30"
+          pip install --upgrade pip wheel
+          pip install "flet[all]==0.28.3"
+          mkdir -p /tmp/wheels
+          pip wheel --no-deps "pyaes==1.6.1" -w /tmp/wheels
 
       - name: Сборка iOS-приложения (unsigned)
+        env:
+          PIP_FIND_LINKS: /tmp/wheels
         run: |
           set -e
           yes | flet build ipa --flutter-build-args=--no-codesign -v
@@ -37,7 +41,7 @@ jobs:
           test -n "$APP_PATH"
           echo "APP_PATH=$APP_PATH" >> "$GITHUB_ENV"
 
-      - name: Упаковка в .ipa для AltStore
+      - name: Упаковка в .ipa для AltStore / Sideloadly
         run: |
           rm -rf Payload TelePulseAI.ipa
           mkdir -p Payload
