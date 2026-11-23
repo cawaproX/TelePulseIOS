@@ -244,6 +244,9 @@ def attach_profile_and_ai_overlay(page: ft.Page, on_authorized_callback=None, re
                     if client.is_connected() and await client.is_user_authorized():
                         if on_authorized_callback:
                             on_authorized_callback()
+                        for _ov in list(page.overlay):
+                            if getattr(_ov, 'right', None) == 14 and getattr(_ov, 'top', None) == 52:
+                                page.overlay.remove(_ov)
                         me = await client.get_me()
                         state["me"] = me
                         full_name = " ".join(x for x in [me.first_name, me.last_name] if x) or "Пользователь"

@@ -1,3 +1,52 @@
+# --- TP_IOS_EVENT_LOOP_SHIM ---
+import asyncio as _tp_asyncio
+
+def _tp_install_threadsafe_loop():
+    if getattr(_tp_asyncio, "_tp_ct_patched", False):
+        return
+    _orig_ct = _tp_asyncio.create_task
+    _orig_ensure = _tp_asyncio.ensure_future
+
+    def _get_main_loop():
+        try:
+            import gc
+            from telethon import TelegramClient
+            for obj in gc.get_objects():
+                if isinstance(obj, TelegramClient) and getattr(obj, "loop", None):
+                    return obj.loop
+        except Exception:
+            pass
+        return getattr(_tp_asyncio, "_tp_saved_loop", None)
+
+    def _safe_create_task(coro, *, name=None, context=None):
+        try:
+            loop = _tp_asyncio.get_running_loop()
+            _tp_asyncio._tp_saved_loop = loop
+            if context is not None:
+                return _orig_ct(coro, name=name, context=context)
+            return _orig_ct(coro, name=name)
+        except RuntimeError:
+            target_loop = _get_main_loop()
+            if target_loop is not None:
+                return _tp_asyncio.run_coroutine_threadsafe(coro, target_loop)
+            raise
+
+    def _safe_ensure_future(coro_or_future, *, loop=None):
+        if loop is None:
+            try:
+                loop = _tp_asyncio.get_running_loop()
+                _tp_asyncio._tp_saved_loop = loop
+            except RuntimeError:
+                loop = _get_main_loop()
+        return _orig_ensure(coro_or_future, loop=loop)
+
+    _tp_asyncio.create_task = _safe_create_task
+    _tp_asyncio.ensure_future = _safe_ensure_future
+    _tp_asyncio._tp_ct_patched = True
+
+_tp_install_threadsafe_loop()
+# --- END TP_IOS_EVENT_LOOP_SHIM ---
+
 import asyncio
 import base64
 import hashlib
