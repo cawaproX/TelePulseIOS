@@ -1,6 +1,6 @@
 {
-  "version": "1.0.9",
-  "notes": "Fix UnboundLocalError for load_cfg and save_cfg in app_core.py",
+  "version": "1.0.10",
+  "notes": "Clean rebuild of app_core integration tail without UnboundLocalError",
   "files": [
     "app_core.py",
     "qr_auth.py",
