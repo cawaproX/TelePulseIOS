@@ -1,3 +1,15 @@
+import importlib, sys
+for _mod_name in ("archive_buffer", "tg_metadata", "realtime_engine"):
+    if _mod_name in sys.modules:
+        try:
+            importlib.reload(sys.modules[_mod_name])
+        except Exception:
+            pass
+from realtime_engine import (
+    open_deleted_archive_modal,
+    open_notify_settings_modal,
+    start_realtime_engine,
+)
 import gc
 import asyncio
 import base64
@@ -197,6 +209,22 @@ def attach_profile_and_ai_overlay(page: ft.Page, on_authorized_callback=None, re
                 ),
                 ds_status,
                 ft.Divider(color="#333336"),
+                ft.Row(
+                    [
+                        ft.ElevatedButton(
+                            "Уведомления",
+                            on_click=lambda e: (_close_modal(), open_notify_settings_modal(page)),
+                            expand=True,
+                        ),
+                        ft.ElevatedButton(
+                            "Удалённые",
+                            on_click=lambda e: (_close_modal(), open_deleted_archive_modal(page)),
+                            expand=True,
+                        ),
+                    ],
+                    spacing=8,
+                ),
+                ft.Divider(color="#333336"),
                 ft.Text("Обновления по воздуху (OTA)", size=14, weight=ft.FontWeight.BOLD, color="#FFFFFF"),
                 ota_status,
                 ft.Row(
@@ -247,6 +275,7 @@ def attach_profile_and_ai_overlay(page: ft.Page, on_authorized_callback=None, re
                         for _ov in list(page.overlay):
                             if getattr(_ov, 'right', None) == 14 and getattr(_ov, 'top', None) == 52:
                                 page.overlay.remove(_ov)
+                        start_realtime_engine(page, client)
                         me = await client.get_me()
                         state["me"] = me
                         full_name = " ".join(x for x in [me.first_name, me.last_name] if x) or "Пользователь"

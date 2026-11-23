@@ -1,11 +1,14 @@
 {
-  "version": "1.0.5",
-  "notes": "Исправлен запуск чатов, автоскрытие QR и API без кэша",
+  "version": "1.0.6",
+  "notes": "Add realtime MTProto engine, TTL deleted archive, notifications settings, metadata cache and media picker",
   "files": [
     "app_core.py",
     "qr_auth.py",
     "deepseek_client.py",
     "profile_panel.py",
-    "ota_updater.py"
+    "ota_updater.py",
+    "archive_buffer.py",
+    "tg_metadata.py",
+    "realtime_engine.py"
   ]
 }
