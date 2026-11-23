@@ -2410,6 +2410,25 @@ if "main" in globals():
 
             _tp_reg_hook(_on_rt_event)
 
+        # Автоматически убираем старую плашку QR-вход из overlay после входа
+        def _purge_qr_pill():
+            removed = False
+            for _ov in list(page.overlay):
+                if "QR-вход" in repr(_ov):
+                    page.overlay.remove(_ov)
+                    removed = True
+            if removed:
+                page.update()
+
+        _purge_qr_pill()
+
+        async def _purge_qr_watcher():
+            for _ in range(15):
+                _purge_qr_pill()
+                await asyncio.sleep(0.5)
+
+        page.run_task(_purge_qr_watcher)
+
         # Плавающая кнопка «ИИ / Увед. / Архив» вверху справа (доступна сразу после OTA!)
         ai_hub_btn = ft.Container(
             top=52,
