@@ -1,11 +1,9 @@
 import asyncio
 import base64
-import inspect
-import io
 import os
+import struct
+import zlib
 import flet as ft
-import qrcode
-from qrcode.image.pure import PyPNGImage
 from telethon import TelegramClient
 from telethon.errors import SessionPasswordNeededError
 
@@ -31,11 +29,294 @@ def install_session_tracker():
         os.path.exists = _tracked_exists
 
 
-def _make_qr_base64(url: str) -> str:
-    buf = io.BytesIO()
-    img = qrcode.make(url, image_factory=PyPNGImage, box_size=8, border=2)
-    img.save(buf)
-    return base64.b64encode(buf.getvalue()).decode("ascii")
+# --- Встроенный генератор QR-кодов (ISO/IEC 18004, Byte mode, ECC L, V1-V9) ---
+_GF_EXP = [0] * 512
+_GF_LOG = [0] * 256
+_x = 1
+for _i in range(255):
+    _GF_EXP[_i] = _x
+    _GF_LOG[_x] = _i
+    _x <<= 1
+    if _x & 0x100:
+        _x ^= 0x11D
+for _i in range(255, 512):
+    _GF_EXP[_i] = _GF_EXP[_i - 255]
+
+
+def _gf_mul(a: int, b: int) -> int:
+    if a == 0 or b == 0:
+        return 0
+    return _GF_EXP[_GF_LOG[a] + _GF_LOG[b]]
+
+
+def _rs_encode(data: list[int], nsym: int) -> list[int]:
+    gen = [1]
+    for i in range(nsym):
+        nxt = [0] * (len(gen) + 1)
+        g = _GF_EXP[i]
+        for j, coef in enumerate(gen):
+            nxt[j] ^= coef
+            nxt[j + 1] ^= _gf_mul(coef, g)
+        gen = nxt
+    res = list(data) + [0] * nsym
+    for i in range(len(data)):
+        coef = res[i]
+        if coef != 0:
+            for j in range(1, len(gen)):
+                res[i + j] ^= _gf_mul(gen[j], coef)
+    return res[len(data):]
+
+
+# (version, size, num_blocks, data_per_block, ecc_per_block, align_centers)
+_QR_VERSIONS = [
+    (1, 21, 1, 19, 7, []),
+    (2, 25, 1, 34, 10, [6, 18]),
+    (3, 29, 1, 55, 15, [6, 22]),
+    (4, 33, 1, 80, 20, [6, 26]),
+    (5, 37, 1, 108, 26, [6, 30]),
+    (6, 41, 2, 68, 18, [6, 34]),
+    (7, 45, 2, 78, 20, [6, 22, 38]),
+    (8, 49, 2, 97, 24, [6, 24, 42]),
+    (9, 53, 2, 116, 30, [6, 26, 46]),
+]
+
+
+def _encode_qr_matrix(text: str) -> list[list[int]]:
+    raw = text.encode("utf-8")
+    chosen = None
+    for v in _QR_VERSIONS:
+        if len(raw) <= v[2] * v[3] - 2:
+            chosen = v
+            break
+    if chosen is None:
+        raise ValueError("Слишком длинный URL для QR-кода")
+
+    ver, size, n_blocks, d_per_blk, e_per_blk, aligns = chosen
+    total_data_cw = n_blocks * d_per_blk
+
+    bits: list[int] = []
+    for val, width in ((0b0100, 4), (len(raw), 8)):
+        for s in range(width - 1, -1, -1):
+            bits.append((val >> s) & 1)
+    for b in raw:
+        for s in range(7, -1, -1):
+            bits.append((b >> s) & 1)
+
+    max_bits = total_data_cw * 8
+    term = min(4, max_bits - len(bits))
+    bits.extend([0] * term)
+    while len(bits) % 8 != 0:
+        bits.append(0)
+
+    data_cw = []
+    for i in range(0, len(bits), 8):
+        byte = 0
+        for b in bits[i : i + 8]:
+            byte = (byte << 1) | b
+        data_cw.append(byte)
+
+    pad_bytes = (0xEC, 0x11)
+    p_idx = 0
+    while len(data_cw) < total_data_cw:
+        data_cw.append(pad_bytes[p_idx & 1])
+        p_idx += 1
+
+    blocks = [data_cw[i * d_per_blk : (i + 1) * d_per_blk] for i in range(n_blocks)]
+    ecc_blocks = [_rs_encode(blk, e_per_blk) for blk in blocks]
+
+    codewords = []
+    for i in range(d_per_blk):
+        for blk in blocks:
+            codewords.append(blk[i])
+    for i in range(e_per_blk):
+        for eblk in ecc_blocks:
+            codewords.append(eblk[i])
+
+    all_bits = []
+    for cw in codewords:
+        for s in range(7, -1, -1):
+            all_bits.append((cw >> s) & 1)
+
+    grid = [[0] * size for _ in range(size)]
+    reserved = [[False] * size for _ in range(size)]
+
+    def _place_finder(r0: int, c0: int):
+        for dr in range(-1, 8):
+            for dc in range(-1, 8):
+                r, c = r0 + dr, c0 + dc
+                if 0 <= r < size and 0 <= c < size:
+                    reserved[r][c] = True
+                    if 0 <= dr <= 6 and 0 <= dc <= 6:
+                        if dr in (0, 6) or dc in (0, 6) or (2 <= dr <= 4 and 2 <= dc <= 4):
+                            grid[r][c] = 1
+                        else:
+                            grid[r][c] = 0
+                    else:
+                        grid[r][c] = 0
+
+    _place_finder(0, 0)
+    _place_finder(0, size - 7)
+    _place_finder(size - 7, 0)
+
+    for ar in aligns:
+        for ac in aligns:
+            if (ar < 8 and ac < 8) or (ar < 8 and ac >= size - 8) or (ar >= size - 8 and ac < 8):
+                continue
+            for dr in range(-2, 3):
+                for dc in range(-2, 3):
+                    r, c = ar + dr, ac + dc
+                    reserved[r][c] = True
+                    grid[r][c] = 1 if (abs(dr) == 2 or abs(dc) == 2 or (dr == 0 and dc == 0)) else 0
+
+    for i in range(8, size - 8):
+        val = 1 if i % 2 == 0 else 0
+        if not reserved[6][i]:
+            reserved[6][i] = True
+            grid[6][i] = val
+        if not reserved[i][6]:
+            reserved[i][6] = True
+            grid[i][6] = val
+
+    reserved[size - 8][8] = True
+    grid[size - 8][8] = 1
+
+    for i in range(9):
+        reserved[8][i] = True
+        reserved[i][8] = True
+    for i in range(8):
+        reserved[8][size - 1 - i] = True
+    for i in range(7):
+        reserved[size - 1 - i][8] = True
+
+    if ver >= 7:
+        d = ver << 12
+        for i in range(17, 11, -1):
+            if (d >> i) & 1:
+                d ^= 0x1F25 << (i - 12)
+        vbits = (ver << 12) | d
+        for i in range(18):
+            bit = (vbits >> i) & 1
+            r1, c1 = size - 11 + (i % 3), i // 3
+            r2, c2 = i // 3, size - 11 + (i % 3)
+            reserved[r1][c1] = True
+            grid[r1][c1] = bit
+            reserved[r2][c2] = True
+            grid[r2][c2] = bit
+
+    col = size - 1
+    upward = True
+    b_idx = 0
+    while col > 0:
+        if col == 6:
+            col -= 1
+        rows = range(size - 1, -1, -1) if upward else range(size)
+        for r in rows:
+            for dc in (0, -1):
+                c = col + dc
+                if not reserved[r][c]:
+                    grid[r][c] = all_bits[b_idx] if b_idx < len(all_bits) else 0
+                    b_idx += 1
+        upward = not upward
+        col -= 2
+
+    mask_fns = [
+        lambda r, c: (r + c) % 2 == 0,
+        lambda r, c: r % 2 == 0,
+        lambda r, c: c % 3 == 0,
+        lambda r, c: (r + c) % 3 == 0,
+        lambda r, c: ((r // 2) + (c // 3)) % 2 == 0,
+        lambda r, c: ((r * c) % 2) + ((r * c) % 3) == 0,
+        lambda r, c: (((r * c) % 2) + ((r * c) % 3)) % 2 == 0,
+        lambda r, c: (((r + c) % 2) + ((r * c) % 3)) % 2 == 0,
+    ]
+
+    best_mask = 0
+    best_grid = None
+    best_score = 10**9
+
+    for m_id, m_fn in enumerate(mask_fns):
+        cand = [row[:] for row in grid]
+        for r in range(size):
+            for c in range(size):
+                if not reserved[r][c] and m_fn(r, c):
+                    cand[r][c] ^= 1
+
+        f_data = (0b01 << 3) | m_id
+        fd = f_data << 10
+        for i in range(14, 9, -1):
+            if (fd >> i) & 1:
+                fd ^= 0x537 << (i - 10)
+        fmt = ((f_data << 10) | fd) ^ 0x5412
+
+        coords1 = [(8, 0), (8, 1), (8, 2), (8, 3), (8, 4), (8, 5), (8, 7), (8, 8), (7, 8), (5, 8), (4, 8), (3, 8), (2, 8), (1, 8), (0, 8)]
+        coords2 = [(size - 1 - i, 8) for i in range(7)] + [(8, size - 8 + i) for i in range(8)]
+        for i in range(15):
+            bit = (fmt >> (14 - i)) & 1
+            r1, c1 = coords1[i]
+            r2, c2 = coords2[i]
+            cand[r1][c1] = bit
+            cand[r2][c2] = bit
+
+        score = 0
+        for r in range(size):
+            run = 1
+            for c in range(1, size):
+                if cand[r][c] == cand[r][c - 1]:
+                    run += 1
+                    if run == 5:
+                        score += 3
+                    elif run > 5:
+                        score += 1
+                else:
+                    run = 1
+        for c in range(size):
+            run = 1
+            for r in range(1, size):
+                if cand[r][c] == cand[r - 1][c]:
+                    run += 1
+                    if run == 5:
+                        score += 3
+                    elif run > 5:
+                        score += 1
+                else:
+                    run = 1
+        if score < best_score:
+            best_score = score
+            best_mask = m_id
+            best_grid = cand
+
+    return best_grid
+
+
+def _make_qr_base64(url: str, scale: int = 8, border: int = 4) -> str:
+    mat = _encode_qr_matrix(url)
+    n = len(mat)
+    img_size = (n + border * 2) * scale
+
+    raw_rows = bytearray()
+    white_row = b"\x00" + (b"\xff" * img_size)
+    for _ in range(border * scale):
+        raw_rows.extend(white_row)
+
+    for r in range(n):
+        line = bytearray(b"\x00")
+        line.extend(b"\xff" * (border * scale))
+        for c in range(n):
+            px = b"\x00" if mat[r][c] else b"\xff"
+            line.extend(px * scale)
+        line.extend(b"\xff" * (border * scale))
+        for _ in range(scale):
+            raw_rows.extend(line)
+
+    for _ in range(border * scale):
+        raw_rows.extend(white_row)
+
+    def _chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", img_size, img_size, 8, 0, 0, 0, 0)
+    png = b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", zlib.compress(bytes(raw_rows), 6)) + _chunk(b"IEND", b"")
+    return base64.b64encode(png).decode("ascii")
 
 
 def _collect_text_fields(control, out: list):
@@ -82,7 +363,7 @@ def _resolve_session_path() -> str:
 
 
 def attach_qr_login_overlay(page: ft.Page, restart_callback):
-    active_task = {"task": None, "client": None}
+    active_task = {"task": None, "client": None, "url": ""}
 
     api_id_input = ft.TextField(
         label="API ID",
@@ -105,7 +386,7 @@ def attach_qr_login_overlay(page: ft.Page, restart_callback):
         visible=False,
     )
     status_text = ft.Text(
-        "Введи API ID и API Hash (если не подставились) и нажми кнопку ниже.",
+        "Введи API ID и API Hash и нажми «Сгенерировать QR-код».",
         size=13,
         color="#CCCCCC",
         text_align=ft.TextAlign.CENTER,
@@ -122,6 +403,22 @@ def attach_qr_login_overlay(page: ft.Page, restart_callback):
         padding=ft.padding.all(10),
         border_radius=16,
         alignment=ft.alignment.center,
+        visible=False,
+    )
+
+    def _open_in_tg(e):
+        url = active_task.get("url")
+        if url:
+            try:
+                page.set_clipboard(url)
+            except Exception:
+                pass
+            page.launch_url(url)
+
+    open_tg_btn = ft.ElevatedButton(
+        "Открыть в Telegram напрямую",
+        on_click=_open_in_tg,
+        width=300,
         visible=False,
     )
 
@@ -166,6 +463,7 @@ def attach_qr_login_overlay(page: ft.Page, restart_callback):
         status_text.color = "#FFD166"
         password_input.visible = False
         submit_2fa_btn.visible = False
+        open_tg_btn.visible = False
         page.update()
 
         client = TelegramClient(session_base, int(raw_id), raw_hash)
@@ -182,13 +480,15 @@ def attach_qr_login_overlay(page: ft.Page, restart_callback):
 
             qr = await client.qr_login()
             while True:
+                active_task["url"] = qr.url
                 qr_image.src_base64 = _make_qr_base64(qr.url)
                 qr_image.visible = True
                 qr_frame.visible = True
+                open_tg_btn.visible = True
                 status_text.value = (
                     "Отсканируй QR в Telegram:\n"
                     "Настройки → Устройства → Подключить устройство\n"
-                    "(код обновляется автоматически)"
+                    "или нажми кнопку ниже для входа на этом iPhone."
                 )
                 status_text.color = "#A8E6CF"
                 page.update()
@@ -200,6 +500,7 @@ def attach_qr_login_overlay(page: ft.Page, restart_callback):
                     await qr.recreate()
                 except SessionPasswordNeededError:
                     qr_frame.visible = False
+                    open_tg_btn.visible = False
                     password_input.visible = True
                     submit_2fa_btn.visible = True
                     status_text.value = "Включена двухэтапная аутентификация. Введи облачный пароль:"
@@ -264,19 +565,19 @@ def attach_qr_login_overlay(page: ft.Page, restart_callback):
                 ft.Row(
                     [
                         ft.Text("Вход в Telegram по QR", size=17, weight=ft.FontWeight.BOLD, color="#FFFFFF"),
-                        ft.IconButton(icon=ft.Icons.CLOSE, icon_color="#AAAAAA", on_click=_close_modal),
+                        ft.IconButton(icon=ft.icons.CLOSE, icon_color="#AAAAAA", on_click=_close_modal),
                     ],
                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                 ),
                 api_id_input,
                 api_hash_input,
                 qr_frame,
+                open_tg_btn,
                 password_input,
                 submit_2fa_btn,
                 status_text,
                 ft.ElevatedButton(
                     "Сгенерировать QR-код",
-                    icon=ft.Icons.QR_CODE_2,
                     on_click=_start_qr,
                     width=300,
                 ),
@@ -322,7 +623,7 @@ def attach_qr_login_overlay(page: ft.Page, restart_callback):
                     on_tap=_open_modal,
                     content=ft.Row(
                         [
-                            ft.Icon(ft.Icons.QR_CODE_2, color="#FFFFFF", size=18),
+                            ft.Icon(ft.icons.QR_CODE, color="#FFFFFF", size=18),
                             ft.Text("QR-вход", color="#FFFFFF", size=13, weight=ft.FontWeight.BOLD),
                         ],
                         spacing=6,
@@ -331,7 +632,7 @@ def attach_qr_login_overlay(page: ft.Page, restart_callback):
                 ),
                 ft.GestureDetector(
                     on_tap=_hide_pill,
-                    content=ft.Icon(ft.Icons.CLOSE, color="#D0E8FF", size=16),
+                    content=ft.Icon(ft.icons.CLOSE, color="#D0E8FF", size=16),
                 ),
             ],
             spacing=8,
