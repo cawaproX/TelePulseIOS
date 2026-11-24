@@ -363,6 +363,8 @@ def _resolve_session_path() -> str:
 
 
 def attach_qr_login_overlay(page: ft.Page, restart_callback):
+    # QR_PILL_DISABLED_V126
+    return lambda *a, **kw: None
     active_task = {"task": None, "client": None, "url": ""}
 
     api_id_input = ft.TextField(
