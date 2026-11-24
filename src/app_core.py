@@ -1258,10 +1258,7 @@ async def main(page: ft.Page):
     msg_input.on_submit = send_msg
 
     # --- Открытие чата (полноэкранный режим iOS) ---
-    async def open_chat(dialog):
-        state["chat_seq"] += 1
-        seq = state["chat_seq"]
-        state["sel_dlg"], state["chat"], state["cid"], state["ctitle"] = dialog, dialog.entity, dialog.id, dialog.name or "Чат"
+    async def _mark_chat_read(target, max_id=0, dlg=None):
         try:
             tg_c = state.get("tg")
             if tg_c is not None and not getattr(tg_c, "_tp_read_ack_hooked", False):
@@ -1277,11 +1274,9 @@ async def main(page: ft.Page):
                 tg_c.send_read_acknowledge = _guarded_ack
                 tg_c._tp_read_ack_hooked = True
             if tg_c is not None:
-                from deepseek_client import load_deepseek_config as _ldc2
-                if bool(_ldc2().get("read_receipts", True)):
-                    asyncio.create_task(tg_c.send_read_acknowledge(dialog.entity))
-        except Exception:
-            pass
+                asyncio.create_task(_mark_chat_read(dialog.entity, 0, dialog))
+        except Exception as ex:
+            toast(f"⚠️ Хук прочтения: {ex}", "#fbbf24")
         for k in ("rendered_ids", "msg_rows", "chk_slots", "rx_slots", "tr_slots"): state[k].clear()
         state["last_date"] = None
         state["reply_to"] = None
@@ -1914,6 +1909,8 @@ async def main(page: ft.Page):
             try:
                 if state["cid"] == event.chat_id and state["screen"] == "chat" and event.id not in state["rendered_ids"]:
                     await append_msg(event.message, True)
+                    if not event.out:
+                        asyncio.create_task(_mark_chat_read(event.chat_id, event.id, state.get("sel_dlg")))
                 is_arch_chat = event.chat_id in state.get("archived_ids", set())
                 chat = await event.get_chat()
                 ct = getattr(chat, "title", None) or getattr(chat, "first_name", None) or str(event.chat_id)
