@@ -1262,6 +1262,26 @@ async def main(page: ft.Page):
         state["chat_seq"] += 1
         seq = state["chat_seq"]
         state["sel_dlg"], state["chat"], state["cid"], state["ctitle"] = dialog, dialog.entity, dialog.id, dialog.name or "Чат"
+        try:
+            tg_c = state.get("tg")
+            if tg_c is not None and not getattr(tg_c, "_tp_read_ack_hooked", False):
+                _orig_ack = tg_c.send_read_acknowledge
+                async def _guarded_ack(*a, **kw):
+                    try:
+                        from deepseek_client import load_deepseek_config as _ldc
+                        if not bool(_ldc().get("read_receipts", True)):
+                            return None
+                    except Exception:
+                        pass
+                    return await _orig_ack(*a, **kw)
+                tg_c.send_read_acknowledge = _guarded_ack
+                tg_c._tp_read_ack_hooked = True
+            if tg_c is not None:
+                from deepseek_client import load_deepseek_config as _ldc2
+                if bool(_ldc2().get("read_receipts", True)):
+                    asyncio.create_task(tg_c.send_read_acknowledge(dialog.entity))
+        except Exception:
+            pass
         for k in ("rendered_ids", "msg_rows", "chk_slots", "rx_slots", "tr_slots"): state[k].clear()
         state["last_date"] = None
         state["reply_to"] = None
@@ -1470,6 +1490,13 @@ async def main(page: ft.Page):
                     elif d.message.media: prev = "📎 Вложение"
             av = make_avatar(d.id, name, 50)
             state["av_slots"][d.id] = av
+            _is_onl = isinstance(getattr(d.entity, "status", None), UserStatusOnline)
+            _online_dot_v1212 = ft.Container(
+                width=13, height=13, border_radius=7,
+                bgcolor="#22c55e", border=ft.border.all(2, "#121214"),
+                right=0, bottom=0, visible=_is_onl,
+            )
+            av_w = ft.Stack(width=50, height=50, controls=[av, _online_dot_v1212])
             mark = " 🎯" if (state["ai_scope"] == "selected" and d.id in state["ai_allowed"]) else ""
             tr_row = ([cw] if cw else []) + [txt(tstr, size=12, color=TEXT_SUB)]
             badge = [ft.Container(padding=pad(7, 2, 7, 2), border_radius=11, bgcolor=ACCENT if not getattr(d, "is_channel", False) else "#3a3a3c", content=txt(str(d.unread_count), size=11, weight=ft.FontWeight.BOLD))] if d.unread_count else ([txt("📌", size=11, color=TEXT_SUB)] if getattr(d, "pinned", False) else [])
@@ -1477,7 +1504,7 @@ async def main(page: ft.Page):
             chats_col.controls.append(ft.Container(
                 padding=pad(12, 7, 12, 7), on_click=lambda e, dlg=d: asyncio.create_task(open_chat(dlg)),
                 content=ft.Row(spacing=12, controls=[
-                    av,
+                    av_w,
                     ft.Column(expand=True, spacing=3, controls=[
                         ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[ft.Container(expand=True, content=txt(f"{name}{mark}", size=15, weight=ft.FontWeight.BOLD, lines=1)), ft.Row(spacing=3, tight=True, controls=tr_row)]),
                         ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[ft.Container(expand=True, content=txt(prev or " ", size=13, color=pcol, lines=1)), *badge]),

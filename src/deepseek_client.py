@@ -14,6 +14,10 @@ DEFAULT_CONFIG = {
     "token_budget": 2000000,
     "tokens_spent": 0,
     "last_request_tokens": 0,
+    "balance_url": "",
+    "remote_balance_text": "",
+    "remote_tokens_left": -1,
+    "read_receipts": True,
 }
 
 # Базовые ориентиры расхода токенов (множители списания с пула)
@@ -323,6 +327,14 @@ def _sync_transcribe_media(file_path: str, cfg: dict | None = None, prompt: str 
                 except Exception:
                     t = raw.strip()
                 if t:
+                    try:
+                        cur = load_deepseek_config()
+                        est = max(60, len(t) * 2)
+                        cur["tokens_spent"] = int(cur.get("tokens_spent") or 0) + est
+                        cur["last_request_tokens"] = est
+                        save_deepseek_config(cur)
+                    except Exception:
+                        pass
                     return {"ok": True, "text": t}
             except Exception as ex:
                 err = str(ex)
@@ -365,3 +377,87 @@ def _sync_transcribe_media(file_path: str, cfg: dict | None = None, prompt: str 
         return r1
     r2 = _try_whisper(("whisper-1", "gpt-4o-mini-transcribe"))
     return r2 if r2["ok"] else {"ok": False, "error": f"Ошибка расшифровки: {r1.get('error') or r2.get('error')}"}
+
+
+def _parse_balance_from_html(html: str) -> tuple[int, str]:
+    import re as _re
+    cleaned = _re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", html, flags=_re.S | _re.I)
+    text = _re.sub(r"<[^>]+>", " ", cleaned)
+    text = _re.sub(r"[\s\u00a0]+", " ", text).strip()
+
+    def _to_int(num_s: str, unit: str = "") -> int:
+        s = num_s.replace(" ", "").replace(",", ".").strip()
+        try:
+            v = float(s)
+        except Exception:
+            return -1
+        u = (unit or "").lower()
+        if u in ("m", "м", "млн"):
+            v *= 1_000_000
+        elif u in ("k", "к", "тыс"):
+            v *= 1_000
+        return int(round(v))
+
+    pats = [
+        r"(?:осталось|остаток|доступно|баланс|remaining|available|left)[^0-9]{0,28}(\d[\d\s.,]{1,18})\s*(млн|тыс|[mмkк])?",
+        r"(\d[\d\s.,]{1,18})\s*(млн|тыс|[mмkк])?\s*(?:токен|token)",
+    ]
+    for pat in pats:
+        m = _re.search(pat, text, flags=_re.I)
+        if m:
+            val = _to_int(m.group(1), m.group(2) or "")
+            if val >= 0:
+                return val, f"{val:,}".replace(",", " ")
+    return -1, ""
+
+
+def fetch_remote_balance(cfg: dict | None = None) -> dict:
+    c = cfg or load_deepseek_config()
+    b_url = (c.get("balance_url") or "").strip()
+    if b_url:
+        try:
+            req = urllib.request.Request(
+                b_url,
+                headers={"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)"},
+            )
+            with urllib.request.urlopen(req, timeout=20, context=_ssl_context()) as resp:
+                html = resp.read().decode("utf-8", errors="ignore")
+            val, pretty = _parse_balance_from_html(html)
+            if val >= 0:
+                cur = load_deepseek_config()
+                cur["remote_tokens_left"] = val
+                cur["remote_balance_text"] = pretty
+                save_deepseek_config(cur)
+                return {"ok": True, "left": val, "text": pretty}
+            return {"ok": False, "error": "Не найдено число токенов на странице баланса"}
+        except Exception as ex:
+            return {"ok": False, "error": str(ex)}
+
+    api_key = (c.get("api_key") or "").strip()
+    if not api_key:
+        return {"ok": False, "error": "Укажи ссылку на баланс или API-ключ"}
+    root = _normalize_v1_root(c.get("base_url") or DEFAULT_CONFIG["base_url"])
+    for ep in (f"{root}/balance", f"{root}/me", f"{root}/dashboard/billing/subscription"):
+        try:
+            req = urllib.request.Request(
+                ep,
+                headers={"Authorization": f"Bearer {api_key}", "User-Agent": "TelePulse-AI/1.0"},
+            )
+            with urllib.request.urlopen(req, timeout=15, context=_ssl_context()) as resp:
+                d = json.loads(resp.read().decode("utf-8", errors="ignore"))
+            for k in ("remaining_tokens", "tokens_left", "balance", "remaining", "tokens"):
+                if k in d and isinstance(d[k], (int, float)):
+                    val = int(d[k])
+                    pretty = f"{val:,}".replace(",", " ")
+                    cur = load_deepseek_config()
+                    cur["remote_tokens_left"] = val
+                    cur["remote_balance_text"] = pretty
+                    save_deepseek_config(cur)
+                    return {"ok": True, "left": val, "text": pretty}
+        except Exception:
+            continue
+    return {"ok": False, "error": "Вставь ссылку на баланс (voidluv.com/u/...) в поле ниже"}
+
+
+async def fetch_remote_balance_async(cfg: dict | None = None) -> dict:
+    return await asyncio.to_thread(fetch_remote_balance, cfg)

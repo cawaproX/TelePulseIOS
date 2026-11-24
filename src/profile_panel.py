@@ -16,6 +16,7 @@ for _mod_name in ("archive_buffer", "tg_metadata", "realtime_engine", "deepseek_
 from deepseek_client import (
     ask_deepseek,
     fetch_available_models,
+    fetch_remote_balance_async,
     get_model_cost_hint,
     load_deepseek_config,
     save_deepseek_config,
@@ -158,13 +159,50 @@ def attach_profile_and_ai_overlay(page: ft.Page, on_authorized_callback=None, re
 
     def _format_balance_line() -> str:
         c = load_deepseek_config()
+        last_t = int(c.get("last_request_tokens") or 0)
+        rem_txt = (c.get("remote_balance_text") or "").strip()
+        if rem_txt:
+            return f"Доступно токенов (сервер): {rem_txt} • посл. запрос: {last_t}"
         budget = int(c.get("token_budget") or 2000000)
         spent = int(c.get("tokens_spent") or 0)
         left = max(0, budget - spent)
-        last_t = int(c.get("last_request_tokens") or 0)
-        return f"Расход: {spent:,} / Остаток из 2М: {left:,} (посл.: {last_t})".replace(",", " ")
+        return f"Локальный остаток: {left:,} (расход: {spent:,}, посл.: {last_t})".replace(",", " ")
 
-    balance_lbl = ft.Text(_format_balance_line(), size=11, color="#CCCCCC", text_align=ft.TextAlign.CENTER)
+    balance_lbl = ft.Text(_format_balance_line(), size=12, color="#7BC862", text_align=ft.TextAlign.CENTER)
+    balance_url_input = ft.TextField(
+        label="Ссылка на баланс (voidluv.com/u/...)",
+        value=cfg.get("balance_url", ""),
+        text_size=12,
+    )
+    def _on_read_receipts_toggle(e):
+        cur = load_deepseek_config()
+        cur["read_receipts"] = bool(read_receipts_sw.value)
+        save_deepseek_config(cur)
+        ds_status.value = "Отчёт о прочтении: ВКЛ" if cur["read_receipts"] else "Отчёт о прочтении: ВЫКЛ (невидимка)"
+        page.update()
+
+    read_receipts_sw = ft.Switch(
+        label="👁 Отчёт о прочтении (галочки)",
+        value=bool(cfg.get("read_receipts", True)),
+        on_change=_on_read_receipts_toggle,
+    )
+
+    async def _refresh_balance_worker():
+        cur = load_deepseek_config()
+        cur["balance_url"] = (balance_url_input.value or "").strip()
+        save_deepseek_config(cur)
+        res = await fetch_remote_balance_async(cur)
+        balance_lbl.value = _format_balance_line()
+        if res.get("ok"):
+            ds_status.value = f"Баланс обновлён: {res['text']} токенов"
+        else:
+            ds_status.value = f"Баланс: {res.get('error', 'ошибка')}"
+        page.update()
+
+    refresh_bal_btn = ft.ElevatedButton(
+        "🔄 Обновить баланс",
+        on_click=lambda e: page.run_task(_refresh_balance_worker),
+    )
     ds_status = ft.Text("", size=12, color="#AAAAAA", text_align=ft.TextAlign.CENTER)
 
     # --- Блок OTA-обновлений ---
@@ -183,6 +221,8 @@ def attach_profile_and_ai_overlay(page: ft.Page, on_authorized_callback=None, re
             "base_url": (ds_url_input.value or "https://api.voidluv.com/v1").strip(),
             "api_key": (ds_key_input.value or "").strip(),
             "model": (ds_model_input.value or "deepseek-v4.1-flash").strip(),
+            "balance_url": (balance_url_input.value or "").strip(),
+            "read_receipts": bool(read_receipts_sw.value),
             "transcribe_model": (tr_model_input.value or "gemini-2.5-flash").strip(),
             "enabled": True,
         })
@@ -331,6 +371,9 @@ def attach_profile_and_ai_overlay(page: ft.Page, on_authorized_callback=None, re
                 model_cost_lbl,
                 tr_models_dd,
                 tr_model_input,
+                balance_url_input,
+                refresh_bal_btn,
+                read_receipts_sw,
                 balance_lbl,
                 ft.Row(
                     [
@@ -384,6 +427,10 @@ def attach_profile_and_ai_overlay(page: ft.Page, on_authorized_callback=None, re
     )
 
     def _open_modal(e=None):
+        try:
+            if (balance_url_input.value or '').strip(): page.run_task(_refresh_balance_worker)
+        except Exception:
+            pass
         balance_lbl.value = _format_balance_line()
         if on_authorized_callback:
             on_authorized_callback()
