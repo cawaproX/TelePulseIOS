@@ -57,14 +57,10 @@ def _raw_url(rel_path: str) -> str:
 
 
 def _fetch_bytes(rel_path: str) -> bytes:
-    api_url = f"https://api.github.com/repos/{REPO_SLUG}/contents/{rel_path}?ref={BRANCH}"
+    url = _raw_url(rel_path)
     req = urllib.request.Request(
-        api_url,
-        headers={
-            "User-Agent": "TelePulse-OTA/1.0",
-            
-            "Cache-Control": "no-cache",
-        },
+        url,
+        headers={"User-Agent": "TelePulse-OTA/1.2.10", "Cache-Control": "no-cache"},
     )
     with urllib.request.urlopen(req, timeout=20, context=_ssl_ctx()) as resp:
         return resp.read()
