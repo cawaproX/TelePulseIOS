@@ -1261,6 +1261,44 @@ async def main(page: ft.Page):
     async def _mark_chat_read(target, max_id=0, dlg=None):
         try:
             tg_c = state.get("tg")
+            if tg_c is None:
+                return
+            from deepseek_client import load_deepseek_config as _ldc
+            if not bool(_ldc().get("read_receipts", True)):
+                return
+            mid = int(max_id or 0)
+            if mid <= 0 and dlg is not None:
+                mid = int(
+                    getattr(getattr(dlg, "message", None), "id", 0)
+                    or getattr(getattr(dlg, "dialog", None), "top_message", 0)
+                    or 0
+                )
+            if mid <= 0:
+                try:
+                    last_m = await tg_c.get_messages(target, limit=1)
+                    if last_m:
+                        mid = int(last_m[0].id or 0)
+                except Exception:
+                    pass
+            if mid > 0:
+                await tg_c.send_read_acknowledge(target, max_id=mid, clear_mentions=True)
+            else:
+                await tg_c.send_read_acknowledge(target, clear_mentions=True)
+            if dlg is not None and getattr(dlg, "dialog", None) is not None:
+                dlg.dialog.unread_count = 0
+                try:
+                    render_dialogs(search_field.value or "")
+                except Exception:
+                    pass
+        except Exception as ex:
+            toast(f"⚠️ Прочтение: {ex}", "#fbbf24")
+
+    async def open_chat(dialog):
+        state["chat_seq"] += 1
+        seq = state["chat_seq"]
+        state["sel_dlg"], state["chat"], state["cid"], state["ctitle"] = dialog, dialog.entity, dialog.id, dialog.name or "Чат"
+        try:
+            tg_c = state.get("tg")
             if tg_c is not None and not getattr(tg_c, "_tp_read_ack_hooked", False):
                 _orig_ack = tg_c.send_read_acknowledge
                 async def _guarded_ack(*a, **kw):
