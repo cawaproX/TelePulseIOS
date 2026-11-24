@@ -62,7 +62,7 @@ def _fetch_bytes(rel_path: str) -> bytes:
         api_url,
         headers={
             "User-Agent": "TelePulse-OTA/1.0",
-            "Accept": "application/vnd.github.v3.raw",
+            
             "Cache-Control": "no-cache",
         },
     )

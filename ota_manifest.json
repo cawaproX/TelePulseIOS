@@ -1,6 +1,6 @@
 {
-  "version": "1.2.2",
-  "notes": "Галерея iOS, автообновление чатов, расшифровка голосовых (Aa) и скрытие клавиатуры",
+  "version": "1.2.4",
+  "notes": "Обход лимита GitHub API (HTTP 403) для OTA-обновлений",
   "files": [
     "app_core.py",
     "archive_buffer.py",
