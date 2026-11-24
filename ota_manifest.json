@@ -1,6 +1,6 @@
 {
-  "version": "1.2.6",
-  "notes": "Полное отключение плашки QR-вход в qr_auth.py",
+  "version": "1.2.8",
+  "notes": "Восстановлен OTA + удаление QR-вход, история чата и тумблеры приватности",
   "files": [
     "app_core.py",
     "archive_buffer.py",
