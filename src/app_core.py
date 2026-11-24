@@ -2464,3 +2464,51 @@ if "main" in globals():
             page.overlay.append(attach_fab)
 
         page.update()
+
+# === TP_FIXES_V122 ===
+import os as _tp_os_v122
+
+if "ask_gemini_sync" in globals() and callable(ask_gemini_sync):
+    _orig_ask_gemini_v122 = ask_gemini_sync
+
+    def ask_gemini_sync(api_key, prompt, media_path=None, mime_type=None, traffic_cb=None):
+        if media_path and _tp_os_v122.path.exists(str(media_path)):
+            try:
+                from deepseek_client import load_deepseek_config as _v_load, _sync_transcribe_media as _v_tr
+                cfg = _v_load()
+                ds_key = (cfg.get("api_key") or "").strip()
+                raw_key = (api_key or "").strip()
+                active_key = raw_key if raw_key.startswith(("sk-", "gw_sk_")) else ds_key
+                if active_key:
+                    eff = dict(cfg)
+                    eff["api_key"] = active_key
+                    tr = _v_tr(str(media_path), eff, prompt=str(prompt or ""))
+                    if tr.get("ok"):
+                        if traffic_cb:
+                            try:
+                                traffic_cb(1024, len(tr.get("text", "")))
+                            except Exception:
+                                pass
+                        return tr.get("text", "")
+                    return f"Ошибка расшифровки: {tr.get('error')}"
+            except Exception as _vex:
+                return f"Ошибка расшифровки: {_vex}"
+        return _orig_ask_gemini_v122(api_key, prompt, media_path=media_path, mime_type=mime_type, traffic_cb=traffic_cb)
+
+if "main" in globals() and callable(main):
+    _orig_main_v122 = main
+
+    async def main(page):
+        try:
+            from telepulse_fixes import patch_file_picker_for_gallery
+            patch_file_picker_for_gallery()
+        except Exception as _ex1:
+            print("telepulse_fixes pre-init:", _ex1)
+        res = await _orig_main_v122(page)
+        try:
+            from telepulse_fixes import attach_telepulse_fixes
+            attach_telepulse_fixes(page)
+        except Exception as _ex2:
+            print("telepulse_fixes post-init:", _ex2)
+        return res
+

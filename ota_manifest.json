@@ -1,6 +1,6 @@
 {
-  "version": "1.2.0",
-  "notes": "Восстановлена рабочая версия ИИ (VoidLuv 63 модели + баланс токенов) до правок QR",
+  "version": "1.2.2",
+  "notes": "Галерея iOS, автообновление чатов, расшифровка голосовых (Aa) и скрытие клавиатуры",
   "files": [
     "app_core.py",
     "archive_buffer.py",
@@ -11,6 +11,7 @@
     "profile_panel.py",
     "qr_auth.py",
     "realtime_engine.py",
+    "telepulse_fixes.py",
     "tg_metadata.py"
   ]
 }
