@@ -1,6 +1,6 @@
 {
-  "version": "1.2.4",
-  "notes": "Обход лимита GitHub API (HTTP 403) для OTA-обновлений",
+  "version": "1.2.5",
+  "notes": "Скрытие QR-вход, подгрузка истории (+60), тумблеры прочтения (✓✓) и статуса В сети",
   "files": [
     "app_core.py",
     "archive_buffer.py",

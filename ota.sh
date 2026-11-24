@@ -18,7 +18,7 @@ with open("ota_manifest.json", "w", encoding="utf-8") as f:
 print(f"OTA версия поднята до v{new_ver}")
 PY
 
-python3 -m py_compile src/app_core.py src/qr_auth.py src/deepseek_client.py src/profile_panel.py src/ota_updater.py
+python3 -m py_compile src/*.py
 git add ota_manifest.json src/
 git commit -m "OTA update: $NOTES [skip ci]"
 git push

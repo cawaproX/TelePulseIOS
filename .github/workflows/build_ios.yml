@@ -28,7 +28,7 @@ jobs:
           pip install --upgrade pip wheel
           pip install "flet[all]==0.28.3"
           mkdir -p /tmp/wheels
-          pip wheel --no-deps "pyaes==1.6.1" -w /tmp/wheels
+          pip wheel --no-deps "pyaes==1.6.1" "qrcode==7.4.2" "pypng==0.20220715.0" -w /tmp/wheels
 
       - name: Сборка iOS-приложения (unsigned)
         env:
