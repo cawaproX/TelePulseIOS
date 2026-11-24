@@ -23,6 +23,37 @@ def get_archive_db() -> ArchiveBufferDB:
     return _ENGINE_STATE["db"]
 
 
+
+EXCLUDED_ARCHIVED_IDS: set[int] = set()
+CHANNEL_CHAT_IDS: set[int] = set()
+
+def _cats_path() -> str:
+    return os.path.join(os.path.dirname(get_archive_db().media_dir), "chat_cats.json")
+
+def _load_chat_cats():
+    try:
+        d = json.load(open(_cats_path(), encoding="utf-8"))
+        EXCLUDED_ARCHIVED_IDS.update(int(x) for x in d.get("archived", []))
+        CHANNEL_CHAT_IDS.update(int(x) for x in d.get("channels", []))
+    except Exception:
+        pass
+
+def sync_dialog_categories(archived_ids=None, channel_ids=None):
+    if archived_ids is not None:
+        EXCLUDED_ARCHIVED_IDS.clear()
+        EXCLUDED_ARCHIVED_IDS.update(int(x) for x in archived_ids)
+    if channel_ids is not None:
+        CHANNEL_CHAT_IDS.update(int(x) for x in channel_ids)
+    try:
+        json.dump(
+            {"archived": sorted(EXCLUDED_ARCHIVED_IDS), "channels": sorted(CHANNEL_CHAT_IDS)},
+            open(_cats_path(), "w", encoding="utf-8"),
+        )
+    except Exception:
+        pass
+
+_load_chat_cats()
+
 def register_realtime_ui_hook(callback):
     """Позволяет app_core.py подписаться на мгновенные события ('new_message', 'edited', 'deleted', 'user_status')."""
     if callback not in _ENGINE_STATE["ui_hooks"]:
@@ -128,7 +159,12 @@ def start_realtime_engine(page: ft.Page, client):
             msg = event.message
             chat = await event.get_chat()
             sender = await event.get_sender()
-            chat_id = event.chat_id or getattr(chat, "id", 0)
+            chat_id = int(event.chat_id or getattr(chat, "id", 0) or 0)
+            await _emit_ui_hooks("new_message", {"event": event, "chat_id": chat_id, "msg": msg})
+            if chat_id in EXCLUDED_ARCHIVED_IDS:
+                return
+            if getattr(chat, "broadcast", False):
+                CHANNEL_CHAT_IDS.add(chat_id)
             chat_title = getattr(chat, "title", None) or " ".join(
                 x for x in [getattr(chat, "first_name", ""), getattr(chat, "last_name", "")] if x
             ).strip() or str(chat_id)
@@ -138,32 +174,20 @@ def start_realtime_engine(page: ft.Page, client):
 
             text = msg.message or ""
             media_path = ""
-            media_type = ""
-            if msg.media is not None:
-                media_type = type(msg.media).__name__
-                # Сохраняем медиа в буфер до 15 МБ, чтобы при удалении файл остался в архиве
-                size = getattr(getattr(msg, "file", None), "size", 0) or 0
-                if size == 0 or size <= 15 * 1024 * 1024:
-                    try:
-                        fname = f"{abs(int(chat_id or 0))}_{msg.id}_{int(time.time())}"
-                        saved = await client.download_media(msg, file=os.path.join(db.media_dir, fname))
-                        if saved:
-                            media_path = saved
-                    except Exception:
-                        pass
-
-            cfg = load_notify_settings()
-            db.push_to_buffer(
-                chat_id=chat_id,
-                chat_title=chat_title,
-                msg_id=msg.id,
-                sender_id=getattr(sender, "id", 0),
-                sender_name=sender_name,
-                text=text,
-                media_path=media_path,
-                media_type=media_type,
-                ttl_minutes=cfg.get("buffer_ttl_minutes", 60),
-            )
+            media_type = type(msg.media).__name__ if msg.media is not None else ""
+            async def _bg_save():
+                mp = ""
+                if msg.media is not None:
+                    sz = getattr(getattr(msg, "file", None), "size", 0) or 0
+                    if sz == 0 or sz <= 15 * 1024 * 1024:
+                        try:
+                            fn = f"{abs(chat_id)}_{msg.id}_{int(time.time())}"
+                            s = await client.download_media(msg, file=os.path.join(db.media_dir, fn))
+                            if s:
+                                mp = s
+                        except Exception:
+                            pass
+                c_cfg = load_notify_settings()
 
             # Уведомление только для входящих и не замьюченных чатов
             if not event.out and cfg.get("enabled", True):
@@ -183,7 +207,6 @@ def start_realtime_engine(page: ft.Page, client):
                             f"{sender_name}: {preview}",
                         )
 
-            await _emit_ui_hooks("new_message", {"event": event, "chat_id": chat_id, "msg": msg})
         except Exception:
             pass
 
@@ -253,16 +276,45 @@ def open_deleted_archive_modal(page: ft.Page):
     db = get_archive_db()
     items_col = ft.Column(spacing=8, scroll=ft.ScrollMode.AUTO)
     stats_lbl = ft.Text("", size=12, color="#AAAAAA")
+    tab_state = {"tab": "chats"}
+
+    def _set_tab(t):
+        tab_state["tab"] = t
+        _render()
 
     def _render():
         items_col.controls.clear()
         st = db.stats()
-        stats_lbl.value = f"В буфере: {st['buffer']} • Удалённых: {st['deleted']} • С медиа: {st['media']}"
-        rows = db.list_deleted_archive(limit=80)
+        stats_lbl.value = f"Буфер: {st['buffer']} • Удалённых: {st['deleted']} • Медиа: {st['media']}"
+        tabs_row = ft.Row([
+            ft.ElevatedButton(
+                "💬 Чаты",
+                bgcolor="#2481CC" if tab_state["tab"] == "chats" else "#2A2A2E",
+                color="#FFFFFF",
+                on_click=lambda e: _set_tab("chats"),
+                expand=True,
+            ),
+            ft.ElevatedButton(
+                "📢 Посты ТГК",
+                bgcolor="#2481CC" if tab_state["tab"] == "channels" else "#2A2A2E",
+                color="#FFFFFF",
+                on_click=lambda e: _set_tab("channels"),
+                expand=True,
+            ),
+        ], spacing=8)
+        items_col.controls.append(tabs_row)
+        all_rows = db.list_deleted_archive(limit=120)
+        rows = []
+        for r in all_rows:
+            cid_r = int(r.get("chat_id") or 0)
+            if cid_r in EXCLUDED_ARCHIVED_IDS:
+                continue
+            is_ch = cid_r in CHANNEL_CHAT_IDS
+            if (tab_state["tab"] == "channels") == is_ch:
+                rows.append(r)
         if not rows:
-            items_col.controls.append(
-                ft.Text("Пока нет перехваченных удалённых сообщений.", color="#888888", size=13)
-            )
+            lbl_empty = "Нет удалённых постов из ТГК." if tab_state["tab"] == "channels" else "Нет удалённых сообщений в чатах."
+            items_col.controls.append(ft.Text(lbl_empty, color="#888888", size=13))
         for row in rows:
             dt_str = datetime.datetime.fromtimestamp(row["deleted_at"]).strftime("%d.%m %H:%M")
             body_controls = [

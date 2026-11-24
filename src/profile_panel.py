@@ -96,6 +96,27 @@ def attach_profile_and_ai_overlay(page: ft.Page, on_authorized_callback=None, re
     )
 
     initial_model = cfg.get("model", "deepseek-v4.1-flash")
+    initial_tr_model = cfg.get("transcribe_model", "gemini-2.5-flash")
+    tr_model_input = ft.TextField(
+        label="Модель расшифровки (ГС / кружки)",
+        value=initial_tr_model,
+        text_size=13,
+    )
+    def _on_tr_dd_change(e):
+        v = (tr_models_dd.value or "").strip()
+        if v:
+            tr_model_input.value = v
+            page.update()
+    tr_models_dd = ft.Dropdown(
+        label="Нейросеть для расшифровки (рекомендуется Gemini)",
+        value=initial_tr_model,
+        on_change=_on_tr_dd_change,
+        options=[
+            ft.dropdown.Option("gemini-2.5-flash", "gemini-2.5-flash (Gemini)"),
+            ft.dropdown.Option("gemini-2.0-flash", "gemini-2.0-flash (Gemini)"),
+            ft.dropdown.Option("whisper-1", "whisper-1 (Whisper)"),
+        ],
+    )
     ds_model_input = ft.TextField(
         label="Выбранная модель",
         value=initial_model,
@@ -162,6 +183,7 @@ def attach_profile_and_ai_overlay(page: ft.Page, on_authorized_callback=None, re
             "base_url": (ds_url_input.value or "https://api.voidluv.com/v1").strip(),
             "api_key": (ds_key_input.value or "").strip(),
             "model": (ds_model_input.value or "deepseek-v4.1-flash").strip(),
+            "transcribe_model": (tr_model_input.value or "gemini-2.5-flash").strip(),
             "enabled": True,
         })
         save_deepseek_config(cur)
@@ -192,6 +214,13 @@ def attach_profile_and_ai_overlay(page: ft.Page, on_authorized_callback=None, re
             ds_models_dd.options = [
                 ft.dropdown.Option(m["id"], f"{m['id']} • {m['hint']}") for m in models
             ]
+            tr_sorted = sorted(models, key=lambda x: (0 if "gemini" in x["id"].lower() else (1 if "audio" in x["id"].lower() or "whisper" in x["id"].lower() else 2), x["id"].lower()))
+            tr_models_dd.options = [ft.dropdown.Option(m["id"], f"{m['id']} • {m['hint']}") for m in tr_sorted]
+            cur_tr = (tr_model_input.value or "").strip()
+            if any(m["id"] == cur_tr for m in tr_sorted):
+                tr_models_dd.value = cur_tr
+            elif tr_sorted:
+                tr_models_dd.value = tr_sorted[0]["id"]
             cur_m = (ds_model_input.value or "").strip()
             if any(m["id"] == cur_m for m in models):
                 ds_models_dd.value = cur_m
@@ -300,6 +329,8 @@ def attach_profile_and_ai_overlay(page: ft.Page, on_authorized_callback=None, re
                 ds_models_dd,
                 ds_model_input,
                 model_cost_lbl,
+                tr_models_dd,
+                tr_model_input,
                 balance_lbl,
                 ft.Row(
                     [

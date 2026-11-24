@@ -1053,6 +1053,20 @@ async def main(page: ft.Page):
         state["rx_slots"][m.id] = (rx_slot, io)
         fbadge = ft.Container(visible=(m.id in state["focused"].get(cid, {})), padding=pad(7, 2, 7, 2), border_radius=8, bgcolor="#4a1936", content=txt("📌 В фокусе ИИ", size=10, color=ACCENT_SOFT))
         menu, tog_menu = build_msg_menu(m, cid, fbadge)
+        def _set_reply(e, _m=m, _tog=tog_menu):
+            state["reply_to"] = _m
+            refresh_attach_preview()
+            try:
+                if getattr(menu, "visible", False): _tog(None)
+            except Exception: pass
+        _rep_btn_v1211 = ft.Container(padding=pad(8, 4, 8, 4), border_radius=8, bgcolor="#3b1d36", on_click=_set_reply, content=txt("↩ Ответить", size=11, color=ACCENT_SOFT, weight=ft.FontWeight.BOLD))
+        try:
+            if hasattr(menu, "content") and hasattr(menu.content, "controls"):
+                menu.content.controls.insert(0, _rep_btn_v1211)
+            elif hasattr(menu, "controls"):
+                menu.controls.insert(0, _rep_btn_v1211)
+        except Exception:
+            pass
 
         def meta_row(pref, on_acc):
             items = [txt(pref, size=10, color=sub_c if on_acc else TEXT_SUB)]
@@ -1114,7 +1128,8 @@ async def main(page: ft.Page):
             dur = fmt_dur(getattr(m.file, "duration", 0))
             ctr = db_get_tr(cid, m.id)
             trl = txt(f"📝 {ctr}" if ctr else "", size=12)
-            trb = ft.Container(visible=bool(ctr), padding=pad(8, 5, 8, 5), border_radius=8, bgcolor="#26000000" if io else "#121214", content=trl)
+            trl.no_wrap = False
+            trb = ft.Container(width=245, visible=bool(ctr), padding=pad(8, 5, 8, 5), border_radius=8, bgcolor="#26000000" if io else "#121214", content=trl)
             state["tr_slots"][m.id] = (trb, trl)
             parts.append(ft.Row(spacing=8, tight=True, controls=[
                 ft.Container(width=34, height=34, border_radius=17, bgcolor="#ffffff" if io else ACCENT, alignment=ft.alignment.center, content=txt("🎤", size=14)),
@@ -1171,16 +1186,34 @@ async def main(page: ft.Page):
 
     def refresh_attach_preview():
         pm = state["pending_media"]
-        if not pm:
+        rep = state.get("reply_to")
+        if not pm and not rep:
             attach_preview.visible = False; attach_preview.content = None; upd(); return
-        fn = os.path.basename(pm["path"])
-        attach_preview.content = ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
-            txt(f"📎 {fn[:24]} ({'Файл' if pm['as_file'] else 'Медиа'})", size=12, color=ACCENT_SOFT),
-            ft.Row(spacing=6, controls=[
-                ft.Container(padding=pad(8, 4, 8, 4), border_radius=8, bgcolor=BG_INPUT, on_click=lambda e: (pm.__setitem__("as_file", not pm["as_file"]), refresh_attach_preview()), content=txt("⇄ Тип", size=11)),
-                ft.Container(padding=pad(8, 4, 8, 4), border_radius=8, bgcolor="#4c1d24", on_click=lambda e: (state.__setitem__("pending_media", None), refresh_attach_preview()), content=txt("✕", size=11, color="#fca5a5")),
-            ]),
-        ])
+        rows_ap = []
+        if rep:
+            rtxt = (getattr(rep, "text", None) or "[Медиа]").replace("\n", " ")[:40]
+            rows_ap.append(ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
+                txt(f"↩ Ответ: {rtxt}", size=12, color="#f9a8d4", lines=1),
+                ft.Container(padding=pad(8, 4, 8, 4), border_radius=8, bgcolor="#4c1d24", on_click=lambda e: (state.__setitem__("reply_to", None), refresh_attach_preview()), content=txt("✕", size=11, color="#fca5a5")),
+            ]))
+        if pm:
+            fn = os.path.basename(pm["path"])
+            modes = ("media", "file", "voice", "video_note")
+            labels = {"media": "Медиа", "file": "Файл", "voice": "🎤 ГС", "video_note": "⭕ Кружок"}
+            cur_md = pm.get("mode") or ("file" if pm.get("as_file") else "media")
+            def _cycle_mode(e, _pm=pm, _cur=cur_md):
+                nxt = modes[(modes.index(_cur) + 1) % len(modes)]
+                _pm["mode"] = nxt
+                _pm["as_file"] = (nxt == "file")
+                refresh_attach_preview()
+            rows_ap.append(ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
+                txt(f"📎 {fn[:20]} ({labels.get(cur_md, 'Медиа')})", size=12, color=ACCENT_SOFT),
+                ft.Row(spacing=6, controls=[
+                    ft.Container(padding=pad(8, 4, 8, 4), border_radius=8, bgcolor=BG_INPUT, on_click=_cycle_mode, content=txt("⇄ Тип", size=11)),
+                    ft.Container(padding=pad(8, 4, 8, 4), border_radius=8, bgcolor="#4c1d24", on_click=lambda e: (state.__setitem__("pending_media", None), refresh_attach_preview()), content=txt("✕", size=11, color="#fca5a5")),
+                ]),
+            ]))
+        attach_preview.content = ft.Column(spacing=4, controls=rows_ap)
         attach_preview.visible = True
         upd()
 
@@ -1190,16 +1223,28 @@ async def main(page: ft.Page):
         if not t and not pm: return
         cid = state["cid"]
         cancel_auto(cid)
+        rep = state.get("reply_to")
+        rep_id = getattr(rep, "id", None) if rep else None
         msg_input.value = ""
         state["pending_media"] = None
+        state["reply_to"] = None
         refresh_attach_preview()
         try:
             if pm:
                 toast("⏳ Отправляю...", ACCENT_SOFT)
-                sent = await state["tg"].send_file(state["chat"], pm["path"], caption=t or None, force_document=pm["as_file"])
+                md = pm.get("mode") or ("file" if pm.get("as_file") else "media")
+                sent = await state["tg"].send_file(
+                    state["chat"],
+                    pm["path"],
+                    caption=t or None,
+                    force_document=(md == "file"),
+                    voice_note=(md == "voice"),
+                    video_note=(md == "video_note"),
+                    reply_to=rep_id,
+                )
                 add_tr("tx", os.path.getsize(pm["path"]) if os.path.exists(pm["path"]) else 0)
             else:
-                sent = await state["tg"].send_message(state["chat"], t)
+                sent = await state["tg"].send_message(state["chat"], t, reply_to=rep_id)
                 add_tr("tx", len(t.encode()))
             if cid in state["drafts"]:
                 state["drafts"].pop(cid, None)
@@ -1219,6 +1264,8 @@ async def main(page: ft.Page):
         state["sel_dlg"], state["chat"], state["cid"], state["ctitle"] = dialog, dialog.entity, dialog.id, dialog.name or "Чат"
         for k in ("rendered_ids", "msg_rows", "chk_slots", "rx_slots", "tr_slots"): state[k].clear()
         state["last_date"] = None
+        state["reply_to"] = None
+        refresh_attach_preview()
         toggle_stickers(False)
 
         cd = getattr(getattr(dialog, "draft", None), "text", "") or ""
@@ -1448,6 +1495,15 @@ async def main(page: ft.Page):
             try: a_dlgs = list(await asyncio.wait_for(state["tg"].get_dialogs(limit=40, archived=True), timeout=20))
             except Exception: a_dlgs = []
             state["dialogs_main"], state["dialogs_archived"] = m_dlgs, a_dlgs
+            state["archived_ids"] = {d.id for d in a_dlgs}
+            state["channel_ids"] = {d.id for d in m_dlgs if getattr(d.entity, "broadcast", False)}
+            state["archived_titles"] = {d.name for d in a_dlgs if d.name}
+            state["channel_titles"] = {d.name for d in m_dlgs if getattr(d.entity, "broadcast", False) and d.name}
+            try:
+                from realtime_engine import sync_dialog_categories
+                sync_dialog_categories(state["archived_ids"], state["channel_ids"])
+            except Exception:
+                pass
             state["dialogs"] = m_dlgs + a_dlgs
             for d in state["dialogs"]:
                 state["read_map"][d.id] = getattr(getattr(d, "dialog", None), "read_outbox_max_id", 0) or 0
@@ -1645,10 +1701,14 @@ async def main(page: ft.Page):
             return ft.Container(expand=True, padding=pad(8, 8, 8, 8), border_radius=12, bgcolor=ACCENT if state["arch_subtab"] == k else BG_SURFACE, alignment=ft.alignment.center, on_click=lambda e: (state.__setitem__("arch_subtab", k), open_screen("archive")), content=txt(lbl, size=12, weight=ft.FontWeight.BOLD))
 
         cards = []
-        if state["arch_subtab"] == "deleted":
-            rows = db_get_deleted()
+        if state["arch_subtab"] in ("deleted", "channels"):
+            raw_rows = db_get_deleted()
+            a_t = state.get("archived_titles", set())
+            c_t = state.get("channel_titles", set())
+            rows = [r for r in raw_rows if r[0] not in a_t and ((r[0] in c_t) == (state["arch_subtab"] == "channels"))]
             if not rows:
-                cards.append(txt("Удалённых сообщений пока нет.\nНа iOS перехват и сохранение всех медиа работают, пока приложение открыто на экране.", size=12, color=TEXT_SUB))
+                empty_m = "Удалённых постов из ТГК пока нет." if state["arch_subtab"] == "channels" else "Удалённых сообщений в чатах пока нет."
+                cards.append(txt(empty_m, size=12, color=TEXT_SUB))
             for ct, snd, tx, da, mp in rows:
                 ci = [txt(f"🗑 {ct} • {snd} ({da})", size=11, color="#f87171", weight=ft.FontWeight.BOLD), txt(tx or "[Медиа]", size=13, sel=True)]
                 if mp and os.path.exists(mp) and mp.lower().endswith((".jpg", ".jpeg", ".png", ".webp")):
@@ -1666,7 +1726,7 @@ async def main(page: ft.Page):
 
         return ft.Column(expand=True, spacing=10, controls=[
             ft.Container(padding=pad(14, 10, 14, 4), content=txt("🛡 Архив (пока открыт)", size=20, weight=ft.FontWeight.BOLD)),
-            ft.Container(padding=pad(14, 0, 14, 0), content=ft.Row(spacing=8, controls=[s_pill("deleted", "🗑 Удалённые"), s_pill("media", "🖼 Сохранённые медиа")])),
+            ft.Container(padding=pad(14, 0, 14, 0), content=ft.Row(spacing=8, controls=[s_pill("deleted", "💬 Чаты"), s_pill("channels", "📢 Посты ТГК"), s_pill("media", "🖼 Медиа")])),
             ft.Container(expand=True, padding=pad(14, 0, 14, 6), content=ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=8, controls=cards)),
         ])
 
@@ -1825,13 +1885,17 @@ async def main(page: ft.Page):
         @client.on(events.NewMessage)
         async def on_new(event):
             try:
+                if state["cid"] == event.chat_id and state["screen"] == "chat" and event.id not in state["rendered_ids"]:
+                    await append_msg(event.message, True)
+                is_arch_chat = event.chat_id in state.get("archived_ids", set())
                 chat = await event.get_chat()
                 ct = getattr(chat, "title", None) or getattr(chat, "first_name", None) or str(event.chat_id)
                 so = await event.get_sender()
                 snd = "Я" if event.out else (getattr(so, "first_name", None) or getattr(so, "title", None) or "Собеседник")
-                db_save_msg(event.chat_id, event.id, ct, snd, event.raw_text or ("[Медиа]" if event.media else ""))
+                if not is_arch_chat:
+                    db_save_msg(event.chat_id, event.id, ct, snd, event.raw_text or ("[Медиа]" if event.media else ""))
 
-                if state["auto_save"] and event.media and not event.sticker:
+                if not is_arch_chat and state["auto_save"] and event.media and not event.sticker:
                     async def _bg(ev=event, c_t=ct):
                         try:
                             if (getattr(getattr(ev.message, "file", None), "size", 0) or 0) <= MAX_ARCHIVE_FILE_BYTES:
@@ -1844,8 +1908,6 @@ async def main(page: ft.Page):
                             pass
                     asyncio.create_task(_bg())
 
-                if state["cid"] == event.chat_id and state["screen"] == "chat":
-                    await append_msg(event.message, False)
 
                 if event.out:
                     cancel_auto(event.chat_id)

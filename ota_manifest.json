@@ -1,6 +1,6 @@
 {
-  "version": "1.2.10",
-  "notes": "Исправлен OTA: прямая загрузка с raw.githubusercontent.com без 0.0.0",
+  "version": "1.2.11",
+  "notes": "Ответы на сообщения (Reply), фикс переноса расшифровки, выбор модели Gemini для ГС, быстрая доставка, раздельный архив Чаты/ТГК",
   "files": [
     "app_core.py",
     "archive_buffer.py",

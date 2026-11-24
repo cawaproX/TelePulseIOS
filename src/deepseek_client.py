@@ -8,6 +8,7 @@ import urllib.request
 DEFAULT_CONFIG = {
     "api_key": "",
     "model": "deepseek-v4.1-flash",
+    "transcribe_model": "gemini-2.5-flash",
     "base_url": "https://api.voidluv.com/v1",
     "enabled": True,
     "token_budget": 2000000,
@@ -120,7 +121,7 @@ def _sync_fetch_models(cfg: dict) -> dict:
         method="GET",
     )
     try:
-        with urllib.request.urlopen(req, timeout=20, context=_ssl_context()) as resp:
+        with urllib.request.urlopen(req, timeout=90, context=_ssl_context()) as resp:
             body = json.loads(resp.read().decode("utf-8"))
         raw_list = body.get("data") if isinstance(body, dict) else body
         if not isinstance(raw_list, list):
@@ -173,7 +174,7 @@ def _sync_request(messages: list[dict], cfg: dict, max_tokens: int = 512) -> dic
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=30, context=_ssl_context()) as resp:
+        with urllib.request.urlopen(req, timeout=90, context=_ssl_context()) as resp:
             body = json.loads(resp.read().decode("utf-8"))
         text = body["choices"][0]["message"]["content"]
         usage = body.get("usage") or {}
@@ -294,78 +295,73 @@ def _sync_transcribe_media(file_path: str, cfg: dict | None = None, prompt: str 
         return {"ok": False, "error": "Аудиофайл не найден на устройстве."}
 
     root = _normalize_v1_root(c.get("base_url") or DEFAULT_CONFIG["base_url"])
-    last_err = ""
+    tr_model = (c.get("transcribe_model") or "").strip()
+    if not tr_model or tr_model.lower() == "auto":
+        tr_model = _pick_audio_chat_model(c)
 
-    # 1. Пробуем стандартный OpenAI /v1/audio/transcriptions (Whisper)
-    for w_model in ("whisper-1", "gpt-4o-mini-transcribe"):
-        try:
-            body_bytes, content_type = _build_multipart_audio(file_path, w_model, prompt="Расшифруй голосовое сообщение на русском языке.")
-            req = urllib.request.Request(
-                f"{root}/audio/transcriptions",
-                data=body_bytes,
-                headers={
-                    "Content-Type": content_type,
-                    "Authorization": f"Bearer {api_key}",
-                    "User-Agent": "TelePulse-AI/1.0",
-                },
-                method="POST",
-            )
-            with urllib.request.urlopen(req, timeout=45, context=_ssl_context()) as resp:
-                raw = resp.read().decode("utf-8", errors="ignore")
+    def _try_whisper(w_models):
+        err = ""
+        for wm in w_models:
             try:
-                parsed = json.loads(raw)
-                txt = (parsed.get("text") or "").strip()
-            except Exception:
-                txt = raw.strip()
-            if txt:
-                return {"ok": True, "text": txt}
-        except urllib.error.HTTPError as e:
-            try:
-                last_err = f"HTTP {e.code}: {e.read().decode('utf-8', errors='ignore')[:160]}"
-            except Exception:
-                last_err = f"HTTP {e.code}"
-        except Exception as e:
-            last_err = str(e)
+                body_b, ctype = _build_multipart_audio(
+                    file_path, wm, prompt="Расшифруй голосовое сообщение на русском языке."
+                )
+                req = urllib.request.Request(
+                    f"{root}/audio/transcriptions",
+                    data=body_b,
+                    headers={
+                        "Content-Type": ctype,
+                        "Authorization": f"Bearer {api_key}",
+                        "User-Agent": "TelePulse-AI/1.0",
+                    },
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=90, context=_ssl_context()) as resp:
+                    raw = resp.read().decode("utf-8", errors="ignore")
+                try:
+                    t = (json.loads(raw).get("text") or "").strip()
+                except Exception:
+                    t = raw.strip()
+                if t:
+                    return {"ok": True, "text": t}
+            except Exception as ex:
+                err = str(ex)
+        return {"ok": False, "error": err}
 
-    # 2. Фоллбэк: мультимодальный чат через Gemini / GPT-Audio из пула VoidLuv
-    audio_model = _pick_audio_chat_model(c)
-    with open(file_path, "rb") as f:
-        b64_audio = base64.b64encode(f.read()).decode("ascii")
-
-    ext = os.path.splitext(file_path)[1].lower().lstrip(".") or "ogg"
-    if ext == "oga":
-        ext = "ogg"
-    mime = f"audio/{ext}" if ext in ("ogg", "mp3", "wav", "m4a", "aac", "flac") else "audio/ogg"
-
-    instruction = (
-        "Дословно расшифруй это голосовое сообщение в текст с правильной пунктуацией. "
-        "Выведи ТОЛЬКО расшифрованный текст без вступлений, кавычек и комментариев."
-    )
-
-    # Пробуем два OpenAI-совместимых формата передачи аудио (input_audio и data-URL)
-    candidate_contents = [
-        [
-            {"type": "text", "text": instruction},
-            {"type": "input_audio", "input_audio": {"data": b64_audio, "format": ext}},
-        ],
-        [
-            {"type": "text", "text": instruction},
-            {"type": "input_audio", "input_audio": {"data": b64_audio, "format": "mp3"}},
-        ],
-        [
-            {"type": "text", "text": instruction},
-            {"type": "audio_url", "audio_url": {"url": f"data:{mime};base64,{b64_audio}"}},
-        ],
-    ]
-
-    for content_blocks in candidate_contents:
-        res = _sync_request(
-            [{"role": "user", "content": content_blocks}],
-            {**c, "model": audio_model},
-            max_tokens=1024,
+    def _try_multimodal(model_name):
+        with open(file_path, "rb") as f:
+            b64_audio = base64.b64encode(f.read()).decode("ascii")
+        ext = os.path.splitext(file_path)[1].lower().lstrip(".") or "ogg"
+        if ext == "oga":
+            ext = "ogg"
+        mime = f"audio/{ext}" if ext in ("ogg", "mp3", "wav", "m4a", "aac", "flac") else "audio/ogg"
+        instr = (
+            "Дословно и точно расшифруй это голосовое сообщение на русском языке "
+            "с правильной пунктуацией. Выведи ТОЛЬКО расшифрованный текст без пояснений."
         )
-        if res.get("ok") and (res.get("text") or "").strip():
-            return {"ok": True, "text": res["text"].strip()}
-        last_err = res.get("error") or last_err
+        blocks_list = [
+            [{"type": "text", "text": instr}, {"type": "input_audio", "input_audio": {"data": b64_audio, "format": ext}}],
+            [{"type": "text", "text": instr}, {"type": "audio_url", "audio_url": {"url": f"data:{mime};base64,{b64_audio}"}}],
+            [{"type": "text", "text": instr}, {"type": "input_audio", "input_audio": {"data": b64_audio, "format": "mp3"}}],
+        ]
+        err = ""
+        for bl in blocks_list:
+            res = _sync_request([{"role": "user", "content": bl}], {**c, "model": model_name}, max_tokens=1024)
+            if res.get("ok") and (res.get("text") or "").strip():
+                return {"ok": True, "text": res["text"].strip()}
+            err = res.get("error") or err
+        return {"ok": False, "error": err}
 
-    return {"ok": False, "error": f"Не удалось расшифровать аудио ({last_err})"}
+    is_w = any(k in tr_model.lower() for k in ("whisper", "transcribe"))
+    if is_w:
+        r1 = _try_whisper((tr_model, "whisper-1"))
+        if r1["ok"]:
+            return r1
+        r2 = _try_multimodal(_pick_audio_chat_model(c))
+        return r2 if r2["ok"] else {"ok": False, "error": f"Ошибка расшифровки: {r2.get('error') or r1.get('error')}"}
+
+    r1 = _try_multimodal(tr_model)
+    if r1["ok"]:
+        return r1
+    r2 = _try_whisper(("whisper-1", "gpt-4o-mini-transcribe"))
+    return r2 if r2["ok"] else {"ok": False, "error": f"Ошибка расшифровки: {r1.get('error') or r2.get('error')}"}
