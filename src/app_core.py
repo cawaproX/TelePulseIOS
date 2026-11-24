@@ -1340,6 +1340,80 @@ async def main(page: ft.Page):
             mmap = {m.id: m for m in msgs}
             pend = []
             msgs_col.controls.clear()
+            state["oldest_msg_id"] = min((m.id for m in msgs if getattr(m, "id", None)), default=None)
+            state["has_more_history"] = len(msgs) >= 35
+
+            async def _load_older_history(e=None, _seq=seq, _dlg=dialog, _cid=dialog.id, _ent=dialog.entity):
+                if state.get("chat_seq") != _seq or not state.get("has_more_history"):
+                    return
+                cur_oldest = state.get("oldest_msg_id")
+                if not cur_oldest:
+                    return
+                if load_older_btn:
+                    load_older_btn.content = txt("⏳ Загружаю историю...", size=12, color=ACCENT_SOFT)
+                    upd()
+                try:
+                    older = list(reversed(await asyncio.wait_for(
+                        state["tg"].get_messages(_ent, limit=40, offset_id=cur_oldest),
+                        timeout=25,
+                    )))
+                except Exception as ex:
+                    toast(f"⚠️ История: {ex}", "#fbbf24")
+                    if load_older_btn:
+                        load_older_btn.content = txt("↑ Загрузить ещё 40 сообщений", size=12, color=ACCENT_SOFT, weight=ft.FontWeight.BOLD)
+                        upd()
+                    return
+                if state.get("chat_seq") != _seq:
+                    return
+                existing_ids = {x.id for x in state.get("msgs", [])}
+                fresh_older = [x for x in older if x.id not in existing_ids]
+                if not fresh_older:
+                    state["has_more_history"] = False
+                    if load_older_btn and load_older_btn.parent is msgs_col:
+                        msgs_col.controls.remove(load_older_btn)
+                    upd()
+                    return
+                state["msgs"] = fresh_older + state.get("msgs", [])
+                state["oldest_msg_id"] = min((x.id for x in fresh_older if getattr(x, "id", None)), default=cur_oldest)
+                if len(fresh_older) < 35:
+                    state["has_more_history"] = False
+                full_mmap = {x.id: x for x in state["msgs"]}
+                cur_rmax = state["read_map"].get(_cid, getattr(getattr(_dlg, "dialog", None), "read_outbox_max_id", 0) or 0)
+                sub_pend = []
+                ins_widgets = []
+                prev_dt = None
+                for om in fresh_older:
+                    odl = fmt_date_pill(om.date)
+                    if odl and odl != prev_dt:
+                        prev_dt = odl
+                        ins_widgets.append(ft.Row(alignment=ft.MainAxisAlignment.CENTER, controls=[ft.Container(padding=pad(10, 3, 10, 3), border_radius=10, bgcolor=BG_SURFACE, content=txt(odl, size=11, color=TEXT_SUB))]))
+                    orow = await build_msg_row(om, _ent, _cid, cur_rmax, full_mmap, sub_pend)
+                    state["msg_rows"][om.id] = orow
+                    ins_widgets.append(orow)
+                insert_at = 1 if (load_older_btn and msgs_col.controls and msgs_col.controls[0] is load_older_btn) else 0
+                for w in reversed(ins_widgets):
+                    msgs_col.controls.insert(insert_at, w)
+                if not state["has_more_history"] and load_older_btn and load_older_btn.parent is msgs_col:
+                    msgs_col.controls.remove(load_older_btn)
+                elif load_older_btn:
+                    load_older_btn.content = txt("↑ Загрузить ещё 40 сообщений", size=12, color=ACCENT_SOFT, weight=ft.FontWeight.BOLD)
+                upd()
+                if sub_pend:
+                    asyncio.create_task(load_previews(_seq, _cid, sub_pend))
+
+            load_older_btn = None
+            if state["has_more_history"] and state["oldest_msg_id"]:
+                load_older_btn = ft.Container(
+                    alignment=ft.alignment.center,
+                    padding=pad(10, 8, 10, 8),
+                    margin=pad(0, 4, 0, 6),
+                    border_radius=12,
+                    bgcolor=BG_SURFACE,
+                    on_click=lambda e: asyncio.create_task(_load_older_history(e)),
+                    content=txt("↑ Загрузить ещё 40 сообщений", size=12, color=ACCENT_SOFT, weight=ft.FontWeight.BOLD),
+                )
+                msgs_col.controls.append(load_older_btn)
+
             for m in msgs:
                 dl = fmt_date_pill(m.date)
                 if dl and dl != state["last_date"]:
