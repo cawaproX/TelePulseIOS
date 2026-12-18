@@ -207,6 +207,7 @@ async def _boot(page: ft.Page):
         import profile_panel
         import ota_updater
 
+        ota_updater.attach_ota_startup_check(page, _launch_core)
         qr_auth.install_session_tracker()
 
         try:
@@ -239,6 +240,7 @@ async def _boot(page: ft.Page):
 
         try:
             import app_core
+            app_core._TP_OTA_RELOAD = _launch_core
 
             target = captured.get("target") or getattr(app_core, "main", None)
             if not target:
@@ -253,17 +255,41 @@ async def _boot(page: ft.Page):
                 if inspect.isawaitable(res):
                     await res
 
+            ota_updater.attach_ota_startup_check(page, _launch_core)
+            if getattr(page, "_tp_ui_build_failed", False):
+                return
+            page._tp_ui_build_failed = False
             hide_qr = qr_auth.attach_qr_login_overlay(page, _launch_core)
             profile_panel.attach_profile_and_ai_overlay(
                 page,
                 on_authorized_callback=hide_qr,
                 reload_callback=_launch_core,
             )
-            ota_updater.attach_ota_startup_check(page, _launch_core)
         finally:
             ft.app = orig_app
             if orig_run is not None:
                 ft.run = orig_run
+
+    async def _retry_ota():
+        try:
+            import ota_updater
+            result = await ota_updater.check_for_updates()
+            if not result.get("ok"):
+                raise RuntimeError(result.get("error", "Не удалось проверить OTA"))
+            if not result.get("has_update"):
+                page.add(ft.Text(f"Установлена последняя версия v{result.get('local_version', '?')}.", color="white", size=12))
+                page.update()
+                return
+            downloaded = await ota_updater.download_update(result)
+            if not downloaded.get("ok"):
+                raise RuntimeError(downloaded.get("error", "Не удалось загрузить OTA"))
+            installed = ota_updater.install_staged_update()
+            if not installed.get("ok"):
+                raise RuntimeError(installed.get("error", "Не удалось установить OTA"))
+            await _launch_core()
+        except Exception:
+            page.add(ft.Text(traceback.format_exc(), color="white", size=12, selectable=True))
+            page.update()
 
     try:
         await _launch_core()
@@ -278,17 +304,27 @@ async def _boot(page: ft.Page):
             except Exception:
                 pass
 
+        error_details = traceback.format_exc()
         page.bgcolor = "#111111"
         page.scroll = ft.ScrollMode.AUTO
         page.clean()
-        page.add(
-            ft.SafeArea(
-                ft.Column([
+
+        def _check_ota_from_error(e=None):
+            page.run_task(_retry_ota)
+
+        try:
+            error_content = ft.Column(
+                expand=True,
+                scroll=ft.ScrollMode.AUTO,
+                controls=[
                     ft.Text("Ошибка запуска на iOS:", color="red", size=18, weight=ft.FontWeight.BOLD),
-                    ft.Text(traceback.format_exc(), color="white", size=12, selectable=True),
-                ])
+                    ft.Text(error_details, color="white", size=12, selectable=True),
+                    (getattr(ft, "ElevatedButton", None) or getattr(ft, "Button"))("Обновить OTA", on_click=_check_ota_from_error),
+                ],
             )
-        )
+            page.add(ft.SafeArea(expand=True, content=error_content))
+        except Exception:
+            page.add(ft.Text(error_details, color="white", size=12, selectable=True))
         page.update()
 
 
