@@ -3,8 +3,41 @@ import base64
 import gc
 import importlib
 import io
+import inspect
 import sys
 import flet as ft
+
+_IMAGE_FIT = getattr(ft, "BoxFit", getattr(ft, "ImageFit", None))
+_IMAGE_FIT_COVER = getattr(_IMAGE_FIT, "COVER", None) if _IMAGE_FIT else None
+_ELEVATED_BUTTON = getattr(ft, "ElevatedButton", getattr(ft, "Button", None))
+
+
+def _dropdown_change_kwargs(handler):
+    try:
+        params = inspect.signature(ft.Dropdown).parameters
+    except (TypeError, ValueError):
+        params = {}
+    event_name = "on_change" if "on_change" in params else "on_select"
+    return {event_name: handler}
+
+
+def _padding_all(value):
+    padding_cls = getattr(ft, "Padding", None)
+    method = getattr(padding_cls, "all", None) if padding_cls else None
+    if method:
+        return method(value)
+    return ft.padding.all(value)
+
+
+def _alignment_center():
+    alignment_cls = getattr(ft, "Alignment", None)
+    center = getattr(alignment_cls, "CENTER", None) if alignment_cls else None
+    if center is not None:
+        return center
+    alignment_module = getattr(ft, "alignment", None)
+    center = getattr(alignment_module, "center", None) if alignment_module else None
+    return center if center is not None else alignment_cls(0, 0)
+
 
 for _mod_name in ("archive_buffer", "tg_metadata", "realtime_engine", "deepseek_client"):
     if _mod_name in sys.modules:
@@ -56,21 +89,12 @@ def attach_profile_and_ai_overlay(page: ft.Page, on_authorized_callback=None, re
         "manifest": None,
     }
 
-    mini_avatar_slot = ft.Container(
-        width=36,
-        height=36,
-        border_radius=18,
-        bgcolor="#2C2C2E",
-        alignment=ft.alignment.center,
-        content=ft.Icon(ft.Icons.PERSON, color="#FFFFFF", size=20),
-    )
-
     big_avatar_slot = ft.Container(
         width=70,
         height=70,
         border_radius=35,
         bgcolor="#2C2C2E",
-        alignment=ft.alignment.center,
+        alignment=_alignment_center(),
         content=ft.Icon(ft.Icons.PERSON, color="#FFFFFF", size=34),
     )
 
@@ -111,7 +135,7 @@ def attach_profile_and_ai_overlay(page: ft.Page, on_authorized_callback=None, re
     tr_models_dd = ft.Dropdown(
         label="Нейросеть для расшифровки (рекомендуется Gemini)",
         value=initial_tr_model,
-        on_change=_on_tr_dd_change,
+        **_dropdown_change_kwargs(_on_tr_dd_change),
         options=[
             ft.dropdown.Option("gemini-2.5-flash", "gemini-2.5-flash (Gemini)"),
             ft.dropdown.Option("gemini-2.0-flash", "gemini-2.0-flash (Gemini)"),
@@ -149,7 +173,7 @@ def attach_profile_and_ai_overlay(page: ft.Page, on_authorized_callback=None, re
         label="Список моделей сервера (нажми «Загрузить все»)",
         value=initial_model,
         border_radius=12,
-        on_change=_on_dropdown_change,
+        **_dropdown_change_kwargs(_on_dropdown_change),
         options=[
             ft.dropdown.Option("deepseek-v4.1-flash", f"deepseek-v4.1-flash — {get_model_cost_hint('deepseek-v4.1-flash')}"),
             ft.dropdown.Option("deepseek-v4-pro", f"deepseek-v4-pro — {get_model_cost_hint('deepseek-v4-pro')}"),
@@ -199,7 +223,7 @@ def attach_profile_and_ai_overlay(page: ft.Page, on_authorized_callback=None, re
             ds_status.value = f"Баланс: {res.get('error', 'ошибка')}"
         page.update()
 
-    refresh_bal_btn = ft.ElevatedButton(
+    refresh_bal_btn = _ELEVATED_BUTTON(
         "🔄 Обновить баланс",
         on_click=lambda e: page.run_task(_refresh_balance_worker),
     )
@@ -207,8 +231,8 @@ def attach_profile_and_ai_overlay(page: ft.Page, on_authorized_callback=None, re
 
     # --- Блок OTA-обновлений ---
     ota_status = ft.Text(f"Текущая версия: v{get_local_version()}", size=12, color="#CCCCCC", text_align=ft.TextAlign.CENTER)
-    ota_dl_btn = ft.ElevatedButton("Загрузить", visible=False, expand=True)
-    ota_inst_btn = ft.ElevatedButton("Установить", visible=False, expand=True)
+    ota_dl_btn = _ELEVATED_BUTTON("Загрузить", visible=False, expand=True)
+    ota_inst_btn = _ELEVATED_BUTTON("Установить", visible=False, expand=True)
 
     def _close_modal(e=None):
         if modal_backdrop in page.overlay:
@@ -350,7 +374,7 @@ def attach_profile_and_ai_overlay(page: ft.Page, on_authorized_callback=None, re
         height=620,
         bgcolor="#1C1C1E",
         border_radius=20,
-        padding=ft.padding.all(16),
+        padding=_padding_all(16),
         content=ft.Column(
             [
                 ft.Row(
@@ -377,9 +401,9 @@ def attach_profile_and_ai_overlay(page: ft.Page, on_authorized_callback=None, re
                 balance_lbl,
                 ft.Row(
                     [
-                        ft.ElevatedButton("Загрузить все", on_click=lambda e: page.run_task(_load_all_models_worker), expand=True),
-                        ft.ElevatedButton("Сохранить", on_click=_save_ds, expand=True),
-                        ft.ElevatedButton("Тест", on_click=lambda e: page.run_task(_test_ds_worker), expand=True),
+                        _ELEVATED_BUTTON("Загрузить все", on_click=lambda e: page.run_task(_load_all_models_worker), expand=True),
+                        _ELEVATED_BUTTON("Сохранить", on_click=_save_ds, expand=True),
+                        _ELEVATED_BUTTON("Тест", on_click=lambda e: page.run_task(_test_ds_worker), expand=True),
                     ],
                     spacing=6,
                 ),
@@ -388,12 +412,12 @@ def attach_profile_and_ai_overlay(page: ft.Page, on_authorized_callback=None, re
                 ft.Divider(color="#333336"),
                 ft.Row(
                     [
-                        ft.ElevatedButton(
+                        _ELEVATED_BUTTON(
                             "Уведомления",
                             on_click=lambda e: (_close_modal(), open_notify_settings_modal(page)),
                             expand=True,
                         ),
-                        ft.ElevatedButton(
+                        _ELEVATED_BUTTON(
                             "Удалённые",
                             on_click=lambda e: (_close_modal(), open_deleted_archive_modal(page)),
                             expand=True,
@@ -406,7 +430,7 @@ def attach_profile_and_ai_overlay(page: ft.Page, on_authorized_callback=None, re
                 ota_status,
                 ft.Row(
                     [
-                        ft.ElevatedButton("Проверить", on_click=lambda e: page.run_task(_ota_check_worker), expand=True),
+                        _ELEVATED_BUTTON("Проверить", on_click=lambda e: page.run_task(_ota_check_worker), expand=True),
                         ota_dl_btn,
                         ota_inst_btn,
                     ],
@@ -422,7 +446,7 @@ def attach_profile_and_ai_overlay(page: ft.Page, on_authorized_callback=None, re
     modal_backdrop = ft.Container(
         content=modal_card,
         bgcolor="#CC000000",
-        alignment=ft.alignment.center,
+        alignment=_alignment_center(),
         expand=True,
     )
 
@@ -438,13 +462,6 @@ def attach_profile_and_ai_overlay(page: ft.Page, on_authorized_callback=None, re
             page.overlay.append(modal_backdrop)
         page.update()
 
-    profile_btn = ft.Container(
-        top=52,
-        left=62,
-        visible=False,
-        content=ft.GestureDetector(on_tap=_open_modal, content=mini_avatar_slot),
-    )
-    page.overlay.append(profile_btn)
     page.update()
 
     async def _load_profile_loop():
@@ -464,10 +481,7 @@ def attach_profile_and_ai_overlay(page: ft.Page, on_authorized_callback=None, re
                         name_text.value = full_name
                         meta_text.value = f"{uname} • {phone}\nID: {me.id}".strip(" •")
 
-                        initials = "".join(p[0].upper() for p in full_name.split()[:2]) or "Я"
-                        mini_avatar_slot.content = ft.Text(initials, color="#FFFFFF", size=14, weight=ft.FontWeight.BOLD)
-                        big_avatar_slot.content = ft.Text(initials, color="#FFFFFF", size=24, weight=ft.FontWeight.BOLD)
-                        profile_btn.visible = True
+                        big_avatar_slot.content = ft.Text("".join(p[0].upper() for p in full_name.split()[:2]) or "Я", color="#FFFFFF", size=24, weight=ft.FontWeight.BOLD)
                         page.update()
 
                         try:
@@ -476,12 +490,10 @@ def attach_profile_and_ai_overlay(page: ft.Page, on_authorized_callback=None, re
                             raw = buf.getvalue()
                             if res and raw:
                                 b64 = base64.b64encode(raw).decode("ascii")
-                                mini_avatar_slot.content = ft.Image(
-                                    src_base64=b64, width=36, height=36, fit=ft.ImageFit.COVER, border_radius=18
-                                )
-                                big_avatar_slot.content = ft.Image(
-                                    src_base64=b64, width=70, height=70, fit=ft.ImageFit.COVER, border_radius=35
-                                )
+                                image_kwargs = {"src_base64": b64, "width": 70, "height": 70, "border_radius": 35}
+                                if _IMAGE_FIT_COVER is not None:
+                                    image_kwargs["fit"] = _IMAGE_FIT_COVER
+                                big_avatar_slot.content = ft.Image(**image_kwargs)
                                 page.update()
                         except Exception:
                             pass
