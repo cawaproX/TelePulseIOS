@@ -64,6 +64,8 @@ import urllib.request
 from datetime import datetime
 
 import flet as ft
+from tg_theme import BG_OLED, MSG_IN_BG, MSG_OUT_GRADIENT, glass_pill, ios_settings_group, ios_settings_row, render_tg_markdown, tg_chat_tile
+from deepseek_client import (fetch_available_models, fetch_remote_balance_async, get_model_cost_hint, load_deepseek_config, save_deepseek_config, ask_deepseek)
 from telethon import TelegramClient, events
 from telethon.errors import SessionPasswordNeededError
 from telethon.tl.functions.account import GetWallPapersRequest
@@ -659,7 +661,7 @@ async def main(page: ft.Page):
     hdr_cp_t = txt("📝", size=12)
     hdr_cp_btn = ft.Container(padding=pad(9, 5, 9, 5), border_radius=14, bgcolor=BG_INPUT, content=hdr_cp_t, on_click=lambda e: open_screen("ai"))
 
-    msg_input = ft.TextField(hint_text="Сообщение...", expand=True, height=40, text_size=14, bgcolor=BG_INPUT, color=TEXT_MAIN, border_color="transparent", border_radius=20, content_padding=pad(14, 8, 14, 8))
+    msg_input = ft.TextField(hint_text="Сообщение...", expand=True, height=40, text_size=14, bgcolor="transparent", color=TEXT_MAIN, border_color="transparent", border_radius=20, content_padding=pad(14, 8, 14, 8))
     ai_draft_btn = ft.Container(width=36, height=36, border_radius=18, bgcolor="#4a1936", alignment=ft.alignment.center, visible=state["ai_mode"] != "off", content=txt("✨", size=15))
     attach_preview = ft.Container(visible=False, padding=pad(12, 8, 12, 8), bgcolor=BG_SURFACE, border=brd())
 
@@ -1071,7 +1073,8 @@ async def main(page: ft.Page):
         def meta_row(pref, on_acc):
             items = [txt(pref, size=10, color=sub_c if on_acc else TEXT_SUB)]
             if io:
-                cs = ft.Container(content=chk_icon(is_read, on_acc, 13))
+                check = ft.Icon(IC_DONE_ALL if is_read and IC_DONE_ALL is not None else (IC_DONE if IC_DONE is not None else None), size=13, color=ACCENT_SOFT if is_read else "#fbcfe8") if (IC_DONE is not None or IC_DONE_ALL is not None) else txt("✓✓" if is_read else "✓", size=11, color=ACCENT_SOFT if is_read else "#fbcfe8", weight=ft.FontWeight.BOLD)
+                cs = ft.Container(content=check)
                 state["chk_slots"][m.id] = (cs, on_acc)
                 items.append(cs)
             return ft.Row(spacing=3, tight=True, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=items)
@@ -1155,12 +1158,13 @@ async def main(page: ft.Page):
             parts.append(txt(f"📄 {getattr(m.file, 'name', None) or 'Документ'} ({fmt_size(getattr(m.file, 'size', 0))})", size=12, color=TEXT_MAIN))
 
         body = (m.text or "").strip()
-        if body: parts.append(txt(body, size=14))
+        if body: parts.append(render_tg_markdown(body))
         elif not parts: parts.append(txt("[Сервисное сообщение]", size=12, color=sub_c))
         parts.append(ft.Row(alignment=ft.MainAxisAlignment.END, tight=True, controls=[meta_row(f"{views}{ts}", io)]))
 
         bw = 260 if (m.photo or m.video) else (285 if len(body) > 32 else None)
-        bub = ft.Container(width=bw, padding=pad(12, 8, 12, 7), border_radius=18, bgcolor=BG_BUBBLE_OUT if io else BG_BUBBLE_IN, on_click=tog_menu, content=ft.Column(spacing=4, tight=True, controls=parts))
+        bubble_style = {"gradient": ft.LinearGradient(colors=MSG_OUT_GRADIENT)} if io else {"bgcolor": MSG_IN_BG}
+        bub = ft.Container(width=bw, padding=pad(12, 8, 12, 7), border_radius=18, on_click=tog_menu, content=ft.Column(spacing=4, tight=True, controls=parts), **bubble_style)
         return ft.Row(alignment=ft.MainAxisAlignment.END if io else ft.MainAxisAlignment.START, controls=[
             ft.Column(spacing=3, tight=True, horizontal_alignment=ft.CrossAxisAlignment.END if io else ft.CrossAxisAlignment.START, controls=[bub, fbadge, rx_slot, menu])
         ])
@@ -1490,8 +1494,8 @@ async def main(page: ft.Page):
             prof_tab_body.controls.append(txt(f"Ошибка: {ex}", size=12, color="#f87171"))
         upd()
 
-    async def open_profile(e=None):
-        ent = state["chat"]
+    async def open_profile(e=None, ent_override=None, return_screen="chat"):
+        ent = ent_override or state["chat"]
         if not ent: return
         open_screen("profile")
         prof_col.controls.clear()
@@ -1513,6 +1517,9 @@ async def main(page: ft.Page):
                 if fc: about = getattr(fc, "about", "") or ""
         except Exception:
             pass
+        profile_title = " ".join(filter(None, [getattr(ent, "first_name", ""), getattr(ent, "last_name", "")])) or state["ctitle"] or "Профиль"
+        if ent is not state.get("me"):
+            profile_title = state["ctitle"] or profile_title
         info = []
         if getattr(ent, "username", None): info.append(txt(f"@{ent.username}", size=14, color=ACCENT_SOFT, sel=True))
         if about: info.append(txt(about, size=13, sel=True))
@@ -1521,17 +1528,25 @@ async def main(page: ft.Page):
 
         prof_col.controls.clear()
         prof_col.controls.extend([
+            ft.Container(height=54),
             ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
-                ft.Container(padding=pad(12, 6, 12, 6), border_radius=16, bgcolor=BG_SURFACE, on_click=lambda e: open_screen("chat"), content=txt("← Чат", size=13, weight=ft.FontWeight.BOLD)),
+                glass_pill(txt("‹ Настройки" if return_screen == "settings" else "‹ Чат", size=15, color="#0A84FF"), padding=pad(10, 5, 10, 5), on_click=lambda e: open_screen(return_screen), radius=20),
                 txt("Профиль", size=15, weight=ft.FontWeight.BOLD),
                 ft.Container(width=60),
             ]),
-            ft.Column(horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=6, controls=[make_avatar(ent.id, state["ctitle"], 92), txt(state["ctitle"], size=20, weight=ft.FontWeight.BOLD), txt(sub, size=12, color=TEXT_SUB)]),
+            ft.Column(horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=8, controls=[make_avatar(ent.id, profile_title, 92), txt(profile_title, size=22, weight=ft.FontWeight.BOLD), txt(sub, size=13, color=TEXT_SUB)]),
         ])
-        if info: prof_col.controls.append(ft.Container(padding=14, border_radius=14, bgcolor=BG_SURFACE, content=ft.Column(spacing=8, controls=info)))
+        if info:
+            info_rows = []
+            if getattr(ent, "username", None): info_rows.append(ios_settings_row("Имя пользователя", ft.Icons.ALTERNATE_EMAIL, "#007AFF", value=f"@{ent.username}"))
+            if getattr(ent, "phone", None): info_rows.append(ios_settings_row("Телефон", ft.Icons.PHONE, "#34C759", value=f"+{ent.phone}"))
+            if bday_s: info_rows.append(ios_settings_row("День рождения", ft.Icons.CAKE, "#FF2D55", value=bday_s))
+            if info_rows: prof_col.controls.append(ios_settings_group(info_rows))
+            if about:
+                prof_col.controls.append(ft.Container(padding=14, border_radius=14, bgcolor=BG_SURFACE, content=txt(about, size=14, sel=True)))
         prof_col.controls.append(ft.Row(scroll=ft.ScrollMode.AUTO, spacing=6, controls=[
-            ft.Container(padding=pad(12, 7, 12, 7), border_radius=14, bgcolor=BG_SURFACE, on_click=lambda e, k=k: asyncio.create_task(load_prof_tab(ent, k)), content=txt(lbl, size=12, weight=ft.FontWeight.BOLD))
-            for lbl, k in [("🎁 Подарки", "gifts"), ("🖼 Медиа", "media"), ("📄 Файлы", "files"), ("🔗 Ссылки", "links"), ("🎵 Музыка", "music"), ("🎤 ГС", "voice")]
+            ft.Container(padding=pad(14, 8, 14, 8), border_radius=18, bgcolor="#2C2C2E", on_click=lambda e, k=k: asyncio.create_task(load_prof_tab(ent, k)), content=txt(lbl, size=12, weight=ft.FontWeight.BOLD))
+            for lbl, k in [("🎁 Подарки", "gifts"), ("🖼 Медиа", "media"), ("📄 Файлы", "files"), ("🔗 Ссылки", "links")]
         ]))
         prof_col.controls.append(prof_tab_body)
         upd()
@@ -1562,31 +1577,24 @@ async def main(page: ft.Page):
             chats_col.controls.append(ft.Container(padding=pad(12, 10, 12, 10), border_radius=14, bgcolor=BG_SURFACE, on_click=lambda e: (state.__setitem__("showing_archive", False), render_dialogs(search_field.value or "")), content=txt(f"← Архив чатов ({len(src)})", size=14, color=ACCENT_SOFT, weight=ft.FontWeight.BOLD)))
         else:
             src = state["dialogs_main"]
-            if state["dialogs_archived"]:
-                names = ", ".join((d.name or "Чат") for d in state["dialogs_archived"][:3])
-                cnt = sum(1 for d in state["dialogs_archived"] if d.unread_count) or len(state["dialogs_archived"])
-                chats_col.controls.append(ft.Container(
-                    padding=pad(12, 8, 12, 8), on_click=lambda e: (state.__setitem__("showing_archive", True), render_dialogs("")),
-                    content=ft.Row(spacing=12, controls=[
-                        ft.Container(width=50, height=50, border_radius=25, bgcolor="#3b82f6", alignment=ft.alignment.center, content=txt("📥", size=22)),
-                        ft.Column(expand=True, spacing=2, controls=[txt("Архив чатов", size=15, weight=ft.FontWeight.BOLD), txt(names, size=13, color=TEXT_SUB, lines=1)]),
-                        ft.Container(padding=pad(8, 3, 8, 3), border_radius=12, bgcolor="#3a3a3c", content=txt(str(cnt), size=11, weight=ft.FontWeight.BOLD)),
-                    ]),
-                ))
+            names = ", ".join((d.name or "Чат") for d in state["dialogs_archived"][:3])
+            cnt = sum(1 for d in state["dialogs_archived"] if d.unread_count) or len(state["dialogs_archived"])
+            archive_avatar = ft.Container(width=50, height=50, border_radius=14, bgcolor="#3478F6", alignment=ft.alignment.center, content=txt("📦", size=22))
+            chats_col.controls.append(tg_chat_tile(
+                archive_avatar, "Архив чатов", names or "Сохранённые чаты", "", unread=cnt,
+                on_click=lambda e: (state.__setitem__("showing_archive", True), render_dialogs("")),
+            ))
 
         for d in src:
             name = d.name or "Без названия"
             if q and q not in name.lower(): continue
-            prev, pcol, tstr, cw = "", TEXT_SUB, "", None
+            prev, tstr = "", ""
             dr = state["drafts"].get(d.id) or getattr(getattr(d, "draft", None), "text", "")
-            if dr: prev, pcol = f"Черновик: {dr.replace(chr(10), ' ')[:32]}", "#f87171"
+            if dr: prev = f"Черновик: {dr.replace(chr(10), ' ')[:32]}"
             if d.message:
                 if d.message.date:
                     dt = d.message.date.astimezone()
                     tstr = dt.strftime("%H:%M") if dt.date() == datetime.now().date() else dt.strftime("%d.%m")
-                if d.message.out:
-                    rm = state["read_map"].get(d.id, getattr(getattr(d, "dialog", None), "read_outbox_max_id", 0) or 0)
-                    cw = chk_icon(d.message.id <= rm, False, 14)
                 if not prev:
                     if d.message.message: prev = d.message.message.replace("\n", " ")[:44]
                     elif d.message.sticker: prev = f"{sticker_emoji(d.message.document)} Стикер"
@@ -1597,26 +1605,14 @@ async def main(page: ft.Page):
                     elif d.message.media: prev = "📎 Вложение"
             av = make_avatar(d.id, name, 50)
             state["av_slots"][d.id] = av
-            _is_onl = isinstance(getattr(d.entity, "status", None), UserStatusOnline)
-            _online_dot_v1212 = ft.Container(
-                width=13, height=13, border_radius=7,
-                bgcolor="#22c55e", border=ft.border.all(2, "#121214"),
-                right=0, bottom=0, visible=_is_onl,
-            )
-            av_w = ft.Stack(width=50, height=50, controls=[av, _online_dot_v1212])
             mark = " 🎯" if (state["ai_scope"] == "selected" and d.id in state["ai_allowed"]) else ""
-            tr_row = ([cw] if cw else []) + [txt(tstr, size=12, color=TEXT_SUB)]
-            badge = [ft.Container(padding=pad(7, 2, 7, 2), border_radius=11, bgcolor=ACCENT if not getattr(d, "is_channel", False) else "#3a3a3c", content=txt(str(d.unread_count), size=11, weight=ft.FontWeight.BOLD))] if d.unread_count else ([txt("📌", size=11, color=TEXT_SUB)] if getattr(d, "pinned", False) else [])
-
-            chats_col.controls.append(ft.Container(
-                padding=pad(12, 7, 12, 7), on_click=lambda e, dlg=d: asyncio.create_task(open_chat(dlg)),
-                content=ft.Row(spacing=12, controls=[
-                    av_w,
-                    ft.Column(expand=True, spacing=3, controls=[
-                        ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[ft.Container(expand=True, content=txt(f"{name}{mark}", size=15, weight=ft.FontWeight.BOLD, lines=1)), ft.Row(spacing=3, tight=True, controls=tr_row)]),
-                        ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[ft.Container(expand=True, content=txt(prev or " ", size=13, color=pcol, lines=1)), *badge]),
-                    ]),
-                ]),
+            if mark:
+                name = f"{name}{mark}"
+            chats_col.controls.append(tg_chat_tile(
+                av, name, prev or " ", tstr, unread=d.unread_count,
+                pinned=bool(getattr(d, "pinned", False)),
+                muted=bool(getattr(d, "is_channel", False)),
+                on_click=lambda e, dlg=d: asyncio.create_task(open_chat(dlg)),
             ))
         upd()
 
@@ -1824,7 +1820,7 @@ async def main(page: ft.Page):
             body = ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=10, controls=items)
 
         return ft.Column(expand=True, spacing=10, controls=[
-            ft.Container(padding=pad(14, 10, 14, 4), content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[txt("✨ ИИ и Стили", size=20, weight=ft.FontWeight.BOLD), txt(f"Режим: {state['ai_mode'].upper()}", size=11, color=ACCENT_SOFT)])),
+            ft.Container(padding=pad(14, 54, 14, 4), content=ft.Row(spacing=10, controls=[glass_pill(txt("‹ Назад", size=15, color="#0A84FF"), padding=pad(10, 5, 10, 5), on_click=lambda e: open_screen("settings"), radius=20), txt("✨ ИИ и Стили", size=20, weight=ft.FontWeight.BOLD), txt(f"Режим: {state['ai_mode'].upper()}", size=11, color=ACCENT_SOFT)])), 
             ft.Container(padding=pad(14, 0, 14, 0), content=ft.Row(spacing=8, controls=[sub_pill("style", "🧠 Стили и Авто"), sub_pill("report", "✨ Отчёт по чату")])),
             ft.Container(expand=True, padding=pad(14, 0, 14, 6), content=body),
         ])
@@ -1894,119 +1890,237 @@ async def main(page: ft.Page):
             wp_picker_col.controls.clear(); wp_picker_col.controls.append(txt(f"❌ {ex}", size=11, color="#f87171")); upd()
 
     def build_settings_screen():
-        me = state["me"]
+        me = state.get("me")
         mname = " ".join(filter(None, [getattr(me, "first_name", ""), getattr(me, "last_name", "")])) if me else "Профиль"
-        msub = f"+{getattr(me, 'phone', '')} @{getattr(me, 'username', '')}".strip() if me else ""
+        phone = f"+{getattr(me, 'phone', '')}" if me and getattr(me, "phone", None) else ""
+        uname = f"@{getattr(me, 'username', '')}" if me and getattr(me, "username", None) else ""
+        msub = "  ·  ".join(filter(None, [phone, uname]))
+
+        def section(title):
+            return ft.Container(padding=pad(16, 18, 16, 7), content=txt(title.upper(), size=12, color=TEXT_SUB))
+
+        me_header = ft.Container(padding=pad(16, 10, 16, 18), content=ft.Column(spacing=10, horizontal_alignment=ft.CrossAxisAlignment.CENTER, controls=[
+            ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
+                glass_pill(txt("⌗", size=20), padding=pad(12, 6, 12, 6), on_click=lambda e: toast("QR-профиль", ACCENT_SOFT), radius=22),
+                txt("Настройки", size=17, weight=ft.FontWeight.BOLD),
+                ft.Row(spacing=7, controls=[
+                    glass_pill(txt("⌕", size=20), padding=pad(12, 6, 12, 6), on_click=lambda e: toast("Поиск настроек", ACCENT_SOFT), radius=22),
+                    glass_pill(txt("Изм.", size=13), padding=pad(12, 8, 12, 8), on_click=lambda e: toast("Редактирование профиля", ACCENT_SOFT), radius=22),
+                ]),
+            ]),
+            ft.Container(width=84, height=84, border_radius=42, clip_behavior=ft.ClipBehavior.ANTI_ALIAS, alignment=ft.Alignment.CENTER, content=make_avatar(getattr(me, "id", 0), mname, 84)),
+            txt(mname, size=20, weight=ft.FontWeight.BOLD),
+            txt(msub or "Telegram", size=13, color=TEXT_SUB),
+        ]))
+
+        pink = "#FF2D55"
+        profile_actions = ios_settings_group([
+            ios_settings_row("Сменить эмодзи-статус", ft.Icons.EMOJI_EMOTIONS, pink),
+            ios_settings_row("Изменить цвет профиля", ft.Icons.PALETTE, "#FF375F"),
+            ios_settings_row("Изменить фотографию", ft.Icons.CAMERA_ALT, "#FF453A"),
+        ])
+        own_profile = ios_settings_group([ios_settings_row("Мой профиль", ft.Icons.PERSON, "#007AFF", on_click=lambda e: asyncio.create_task(open_profile(ent_override=me, return_screen="settings")) if me else toast("Профиль ещё загружается"))])
+        custom = ios_settings_group([
+            ios_settings_row("TelePulse AI и Стили", ft.Icons.AUTO_AWESOME, "#AF52DE", on_click=lambda e: open_screen("ai")),
+            ios_settings_row("Настройки TelePulse", ft.Icons.SETTINGS, "#FF9500", on_click=lambda e: open_screen("tp_settings")),
+        ])
+        telegram_rows = [
+            ("Избранное", ft.Icons.STAR, "#007AFF"), ("Недавние звонки", ft.Icons.PHONE, "#34C759"),
+            ("Контакты", ft.Icons.PERSON, "#007AFF"), ("Устройства", ft.Icons.DEVICES, "#8E8E93"),
+            ("Папки с чатами", ft.Icons.FOLDER, "#007AFF"), ("Уведомления и звуки", ft.Icons.NOTIFICATIONS, "#FF3B30"),
+            ("Конфиденциальность", ft.Icons.LOCK, "#34C759"), ("Данные и память", ft.Icons.DATA_USAGE, "#007AFF"),
+        ]
+        rows = [ios_settings_row(title, icon, color) for title, icon, color in telegram_rows]
+        return ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=0, controls=[
+            ft.Container(height=54), me_header,
+            ft.Container(padding=pad(16, 0, 16, 0), content=profile_actions),
+            ft.Container(padding=pad(16, 12, 16, 0), content=own_profile),
+            section("TelePulse"), ft.Container(padding=pad(16, 0, 16, 0), content=custom),
+            section("Telegram"), ft.Container(padding=pad(16, 0, 16, 24), content=ios_settings_group(rows)),
+        ])
+
+    def build_telepulse_settings_screen():
         arch_b = dir_size(MEDIA_DIR) + (os.path.getsize(DB_PATH) if os.path.exists(DB_PATH) else 0)
         cache_b = dir_size(CACHE_DIR) + dir_size(AVATAR_DIR) + dir_size(STICKER_DIR) + dir_size(WALLPAPER_DIR)
         d_lbl = txt(f"Очищать архив старше: {state['arch_days']} дн." if state["arch_days"] else "Очищать старше: Никогда", size=12)
         m_lbl = txt(f"Лимит папки архива: {state['arch_mb']} МБ", size=12)
-        gem_f = ft.TextField(label="Gemini API Key (можно несколько через запятую)", value=str(cfg.get("gemini_key", "")), password=True, can_reveal_password=True, text_size=12, bgcolor=BG_APP, color=TEXT_MAIN, border_color=BORDER_DIM, border_radius=10)
+        gem_f = ft.TextField(label="Gemini API Key (можно несколько через запятую)", value=str(cfg.get("gemini_key", "")), password=True, can_reveal_password=True, text_size=13, bgcolor=BG_APP, color=TEXT_MAIN, border_color=BORDER_DIM, border_radius=10)
+        ds_cfg = load_deepseek_config()
+        ds_url = ft.TextField(label="API Base URL", value=ds_cfg.get("base_url", "https://api.voidluv.com/v1"), text_size=13, bgcolor=BG_APP, color=TEXT_MAIN, border_color=BORDER_DIM, border_radius=10)
+        ds_key = ft.TextField(label="Voidluv API-ключ", value=ds_cfg.get("api_key", ""), password=True, can_reveal_password=True, text_size=13, bgcolor=BG_APP, color=TEXT_MAIN, border_color=BORDER_DIM, border_radius=10)
+        ds_model = ft.TextField(label="Модель Voidluv", value=ds_cfg.get("model", "deepseek-v4.1-flash"), text_size=13, bgcolor=BG_APP, color=TEXT_MAIN, border_color=BORDER_DIM, border_radius=10)
+        tr_model = ft.TextField(label="Модель расшифровки ГС/кружков", value=ds_cfg.get("transcribe_model", "gemini-2.5-flash"), text_size=13, bgcolor=BG_APP, color=TEXT_MAIN, border_color=BORDER_DIM, border_radius=10)
+        bal_url = ft.TextField(label="Ссылка на баланс (необязательно)", value=ds_cfg.get("balance_url", ""), text_size=13, bgcolor=BG_APP, color=TEXT_MAIN, border_color=BORDER_DIM, border_radius=10)
+        ds_status = txt("", size=12, color=TEXT_SUB)
+        ds_balance = txt(f"Токены: {int(ds_cfg.get('tokens_spent') or 0):,} из {int(ds_cfg.get('token_budget') or 2000000):,}".replace(",", " "), size=12, color="#7BC862")
+        read_receipts = ft.Switch(label="Отчёт о прочтении", value=bool(ds_cfg.get("read_receipts", True)))
+        ds_models = ft.Dropdown(label="Доступные модели", value=ds_cfg.get("model", "deepseek-v4.1-flash"), options=[ft.dropdown.Option(x) for x in ["deepseek-v4.1-flash", "deepseek-v4-pro", "deepseek-v4-flash"]], text_size=13, on_change=lambda e: setattr(ds_model, "value", ds_models.value))
+        ds_model.value = ds_models.value
+
+        def reset_ds_counter():
+            current = load_deepseek_config()
+            current["tokens_spent"] = 0
+            current["last_request_tokens"] = 0
+            save_deepseek_config(current)
+            ds_balance.value = "Счётчик расхода сброшен"
+            upd()
+
+        def save_ds(e=None):
+            current = load_deepseek_config()
+            current.update({"base_url": (ds_url.value or "https://api.voidluv.com/v1").strip(), "api_key": (ds_key.value or "").strip(), "model": (ds_model.value or ds_models.value or "deepseek-v4.1-flash").strip(), "transcribe_model": (tr_model.value or "gemini-2.5-flash").strip(), "balance_url": (bal_url.value or "").strip(), "read_receipts": bool(read_receipts.value), "enabled": True})
+            save_deepseek_config(current)
+            ds_status.value = "Настройки API сохранены"
+            upd()
+
+        async def refresh_models(e=None):
+            save_ds()
+            result = await fetch_available_models(load_deepseek_config())
+            if result.get("ok"):
+                opts = [ft.dropdown.Option(m["id"], f"{m['id']} · {m['hint']}") for m in result.get("models", [])]
+                if opts:
+                    ds_models.options = opts
+                    ds_models.value = opts[0].key
+                    ds_model.value = ds_models.value
+                ds_status.value = f"Загружено моделей: {len(opts)}"
+            else:
+                ds_status.value = f"Ошибка загрузки моделей: {result.get('error', 'неизвестная ошибка')}"
+            upd()
+
+        async def refresh_balance(e=None):
+            save_ds()
+            result = await fetch_remote_balance_async(load_deepseek_config())
+            ds_status.value = f"Баланс обновлён: {result.get('text')}" if result.get("ok") else f"Баланс: {result.get('error', 'не настроен')}"
+            ds_balance.value = f"Токенов потрачено: {int(load_deepseek_config().get('tokens_spent') or 0):,}".replace(",", " ")
+            upd()
+
+        async def test_ds(e=None):
+            save_ds()
+            result = await ask_deepseek("Ответь одним словом: ОК", max_tokens=16)
+            if result.get("ok"):
+                ds_status.value = f"API работает · ответ: {result.get('text', '').strip()}"
+                ds_balance.value = f"Списано токенов: {result.get('spent_now', '?')}"
+            else:
+                ds_status.value = f"Ошибка API: {result.get('error', 'неизвестная ошибка')}"
+            upd()
 
         async def do_clean(e):
             r1, f1 = await asyncio.to_thread(prune_dir, MEDIA_DIR, state["arch_days"], state["arch_mb"])
             r2, f2 = await asyncio.to_thread(prune_dir, CACHE_DIR, 7, 250)
             toast(f"🧹 Удалено {r1 + r2} файлов ({fmt_size(f1 + f2)})", "#4ade80")
-            open_screen("settings")
+            open_screen("tp_settings")
 
-        return ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=10, controls=[
-            ft.Container(padding=pad(14, 10, 14, 0), content=txt("Настройки", size=20, weight=ft.FontWeight.BOLD)),
-            ft.Container(padding=pad(14, 0, 14, 10), content=ft.Column(spacing=10, controls=[
-                ft.Container(padding=12, border_radius=14, bgcolor=BG_SURFACE, content=ft.Row(spacing=12, controls=[make_avatar(getattr(me, "id", 0), mname, 52), ft.Column(spacing=2, controls=[txt(mname, size=16, weight=ft.FontWeight.BOLD), txt(msub, size=12, color=TEXT_SUB)])])),
-                # Память, трафик и автоочистка
-                ft.Container(padding=12, border_radius=14, bgcolor=BG_SURFACE, content=ft.Column(spacing=7, controls=[
-                    txt("📊 Память, трафик и архив", size=14, weight=ft.FontWeight.BOLD),
-                    txt(f"• Трафик: ↓ {fmt_size(state['rx'])}  ↑ {fmt_size(state['tx'])}", size=12, color=ACCENT_SOFT),
-                    txt(f"• Архив от удаления: {fmt_size(arch_b)}", size=12, color="#4ade80"),
-                    txt(f"• Кэш медиа/стикеров: {fmt_size(cache_b)}", size=12, color=TEXT_SUB),
-                    ft.Container(padding=pad(10, 7, 10, 7), border_radius=10, bgcolor="#1b3326" if state["auto_save"] else BG_INPUT, on_click=lambda e: (state.__setitem__("auto_save", not state["auto_save"]), persist(), open_screen("settings")), content=txt(f"💾 Сохранять все медиа (пока открыт): {'ВКЛ' if state['auto_save'] else 'ВЫКЛ'}", size=12, weight=ft.FontWeight.BOLD)),
-                    d_lbl, ft.Slider(min=0, max=60, divisions=12, value=state["arch_days"], active_color=ACCENT, on_change=lambda e: (state.__setitem__("arch_days", int(round(e.control.value))), setattr(d_lbl, "value", f"Очищать архив старше: {state['arch_days']} дн." if state["arch_days"] else "Очищать старше: Никогда"), persist(), upd())),
-                    m_lbl, ft.Slider(min=100, max=3000, divisions=29, value=state["arch_mb"], active_color=ACCENT, on_change=lambda e: (state.__setitem__("arch_mb", int(round(e.control.value / 100) * 100)), setattr(m_lbl, "value", f"Лимит папки архива: {state['arch_mb']} МБ"), persist(), upd())),
-                    ft.Row(spacing=6, controls=[
-                        ft.Container(expand=True, padding=pad(8, 8, 8, 8), border_radius=10, bgcolor=ACCENT, alignment=ft.alignment.center, on_click=do_clean, content=txt("🧹 Очистить сейчас", size=12, weight=ft.FontWeight.BOLD)),
-                        ft.Container(padding=pad(10, 8, 10, 8), border_radius=10, bgcolor=BG_INPUT, on_click=lambda e: (state.__setitem__("rx", 0), state.__setitem__("tx", 0), persist(), open_screen("settings")), content=txt("↺ Трафик", size=12)),
-                    ]),
-                ])),
-                # Обои
-                ft.Container(padding=12, border_radius=14, bgcolor=BG_SURFACE, content=ft.Column(spacing=8, controls=[
-                    txt("🖼 Обои чата", size=14, weight=ft.FontWeight.BOLD),
-                    ft.Row(spacing=6, controls=[
-                        ft.Container(expand=True, padding=pad(8, 8, 8, 8), border_radius=10, bgcolor=ACCENT, alignment=ft.alignment.center, on_click=load_cloud_wps, content=txt("☁️ Из Telegram", size=12, weight=ft.FontWeight.BOLD)),
-                        ft.Container(padding=pad(10, 8, 10, 8), border_radius=10, bgcolor=BG_INPUT, on_click=lambda e: asyncio.create_task(trigger_file_pick("wallpaper")), content=txt("🖼 Фото", size=12)),
-                        ft.Container(padding=pad(10, 8, 10, 8), border_radius=10, bgcolor="#4c1d24", on_click=lambda e: (state.__setitem__("wp_path", ""), persist(), apply_wp(""), toast("Обои убраны")), content=txt("✕", size=12)),
-                    ]),
-                    wp_picker_col,
-                ])),
-                # Ключи Gemini
-                ft.Container(padding=12, border_radius=14, bgcolor=BG_SURFACE, content=ft.Column(spacing=8, controls=[
-                    txt("✨ Ключи Gemini API", size=14, weight=ft.FontWeight.BOLD),
-                    gem_f,
-                    ft.Container(padding=pad(10, 9, 10, 9), border_radius=10, bgcolor=ACCENT, alignment=ft.alignment.center, on_click=lambda e: (cfg.__setitem__("gemini_key", (gem_f.value or "").strip()), save_cfg(cfg), toast("Ключ Gemini сохранён!", "#4ade80")), content=txt("Сохранить ключ", size=12, weight=ft.FontWeight.BOLD)),
-                ])),
-            ])),
+        return ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=8, controls=[
+            ft.Container(height=54),
+            ft.Container(padding=pad(16, 6, 16, 8), content=ft.Row(spacing=8, controls=[glass_pill(txt("‹ Назад", size=15, color="#0A84FF"), padding=pad(10, 5, 10, 5), on_click=lambda e: open_screen("settings"), radius=20), txt("Настройки TelePulse", size=17, weight=ft.FontWeight.BOLD)])),
+            ft.Container(padding=pad(16, 10, 16, 6), content=txt("API И ИИ", size=12, color=TEXT_SUB)),
+            ft.Container(padding=pad(16, 0, 16, 0), content=ios_settings_group([
+                ios_settings_row("Gemini API Key", ft.Icons.AUTO_AWESOME, "#AF52DE"),
+            ])), 
+            ft.Container(padding=pad(16, 8, 16, 0), content=ft.Column(spacing=9, controls=[gem_f, ft.Container(padding=pad(12, 9, 12, 9), border_radius=10, bgcolor="#0A84FF", alignment=ft.alignment.center, on_click=lambda e: (cfg.__setitem__("gemini_key", (gem_f.value or "").strip()), save_cfg(cfg), toast("Ключ Gemini сохранён", "#34C759")), content=txt("Сохранить Gemini", size=13, weight=ft.FontWeight.BOLD))])),
+            ft.Container(padding=pad(16, 10, 16, 0), content=ft.Column(spacing=9, controls=[ds_url, ds_key, ds_models, ds_model, tr_model, bal_url,
+                ft.Row(spacing=8, controls=[ft.OutlinedButton("Модели", on_click=lambda e: asyncio.create_task(refresh_models(e)), expand=True), ft.OutlinedButton("Баланс", on_click=lambda e: asyncio.create_task(refresh_balance(e)), expand=True), ft.OutlinedButton("Тест", on_click=lambda e: asyncio.create_task(test_ds(e)), expand=True)]),
+                ft.Row(spacing=8, controls=[ft.Container(expand=True, padding=pad(10, 8, 10, 8), border_radius=10, bgcolor="#0A84FF", alignment=ft.alignment.center, on_click=save_ds, content=txt("Сохранить API", size=13, weight=ft.FontWeight.BOLD)), ft.Container(padding=pad(12, 8, 12, 8), border_radius=10, bgcolor=BG_SURFACE, on_click=lambda e: reset_ds_counter(), content=txt("Сбросить", size=12))]), read_receipts, ds_balance, ds_status])), 
+            ft.Container(padding=pad(16, 18, 16, 6), content=txt("ПАМЯТЬ, ТРАФИК И АРХИВ", size=12, color=TEXT_SUB)),
+            ft.Container(padding=pad(16, 0, 16, 0), content=ft.Column(spacing=5, controls=[ios_settings_group([
+                ios_settings_row("Входящий / исходящий трафик", ft.Icons.SWAP_VERT, "#34C759", value=f"↓ {fmt_size(state['rx'])}  ↑ {fmt_size(state['tx'])}"),
+                ios_settings_row("Размер архива", ft.Icons.ARCHIVE, "#FF9500", value=fmt_size(arch_b)),
+                ios_settings_row("Размер кэша", ft.Icons.CACHED, "#007AFF", value=fmt_size(cache_b)),
+            ]), ft.Container(padding=12, border_radius=14, bgcolor="#1C1C1E", content=ft.Column(spacing=6, controls=[
+                ft.Container(padding=pad(10, 7, 10, 7), border_radius=10, bgcolor="#1b3326" if state["auto_save"] else BG_INPUT, on_click=lambda e: (state.__setitem__("auto_save", not state["auto_save"]), persist(), open_screen("tp_settings")), content=txt(f"Сохранять все медиа: {'ВКЛ' if state['auto_save'] else 'ВЫКЛ'}", size=12, weight=ft.FontWeight.BOLD)),
+                d_lbl, ft.Slider(min=0, max=60, divisions=12, value=state["arch_days"], active_color=ACCENT, on_change=lambda e: (state.__setitem__("arch_days", int(round(e.control.value))), setattr(d_lbl, "value", f"Очищать архив старше: {state['arch_days']} дн." if state["arch_days"] else "Очищать старше: Никогда"), persist(), upd())), 
+                m_lbl, ft.Slider(min=100, max=3000, divisions=29, value=state["arch_mb"], active_color=ACCENT, on_change=lambda e: (state.__setitem__("arch_mb", int(round(e.control.value / 100) * 100)), setattr(m_lbl, "value", f"Лимит папки архива: {state['arch_mb']} МБ"), persist(), upd())),
+                ft.Row(spacing=8, controls=[ft.OutlinedButton("Очистить сейчас", on_click=do_clean, expand=True), ft.OutlinedButton("Сбросить трафик", on_click=lambda e: (state.__setitem__("rx", 0), state.__setitem__("tx", 0), persist(), open_screen("tp_settings")), expand=True)]),
+            ]))])),
+            ft.Container(padding=pad(16, 18, 16, 6), content=txt("ОБОИ ЧАТА", size=12, color=TEXT_SUB)),
+            ft.Container(padding=pad(16, 0, 16, 20), content=ft.Container(padding=12, border_radius=14, bgcolor=BG_SURFACE, content=ft.Column(spacing=8, controls=[
+                ft.Row(spacing=6, controls=[ft.OutlinedButton("Из Telegram", on_click=load_cloud_wps, expand=True), ft.OutlinedButton("Выбрать фото", on_click=lambda e: asyncio.create_task(trigger_file_pick("wallpaper")), expand=True), ft.OutlinedButton("Убрать", on_click=lambda e: (state.__setitem__("wp_path", ""), persist(), apply_wp(""), toast("Обои убраны")))]), wp_picker_col,
+            ]))),
         ])
 
-    # --- Нижняя плавающая панель навигации (как в iOS Telegram) ---
+    # --- Нижняя плавающая панель навигации (iOS Liquid Glass) ---
     def build_bottom_nav():
-        def item(sc, ic, lbl):
-            act = state["screen"] == sc
-            col = ACCENT if act else TEXT_SUB
+        unread_total = sum(int(getattr(d, "unread_count", 0) or 0) for d in state["dialogs_main"])
+        me = state.get("me")
+        me_name = " ".join(filter(None, [getattr(me, "first_name", ""), getattr(me, "last_name", "")])) or "Я"
+        mini_avatar = make_avatar(getattr(me, "id", 0), me_name, 26)
+
+        def item(sc, ic, lbl, badge=0, avatar=None):
+            act = state["screen"] == sc or (sc == "contacts" and state["screen"] == "chats")
+            col = ACCENT_SOFT if act else TEXT_SUB
+            icon = avatar if avatar is not None else txt(ic, size=18, color=col)
+            icon_slot = ft.Stack(width=30, height=28, controls=[
+                ft.Container(width=30, height=28, alignment=ft.alignment.center, content=icon),
+                ft.Container(visible=bool(badge), right=-8, top=-3, padding=pad(5, 1, 5, 1), border_radius=9, bgcolor=ACCENT_SOFT, content=txt(str(badge) if badge < 100 else "99+", size=9, color="#ffffff", weight=ft.FontWeight.BOLD)),
+            ])
             return ft.Container(
-                expand=True, padding=pad(4, 6, 4, 6), border_radius=20,
-                on_click=lambda e: open_screen(sc),
-                content=ft.Column(tight=True, spacing=2, horizontal_alignment=ft.CrossAxisAlignment.CENTER, controls=[txt(ic, size=18, color=col), txt(lbl, size=10, color=col, weight=ft.FontWeight.BOLD if act else None)]),
+                expand=True, padding=pad(5, 5, 5, 5), border_radius=20,
+                on_click=lambda e: open_screen("chats" if sc == "contacts" else sc),
+                content=ft.Column(tight=True, spacing=2, horizontal_alignment=ft.CrossAxisAlignment.CENTER, controls=[icon_slot, txt(lbl, size=10, color=col, weight=ft.FontWeight.BOLD if act else None)]),
             )
+
         return ft.Container(
-            padding=pad(14, 4, 14, 8), bgcolor=BG_APP,
-            content=ft.Container(
-                padding=pad(6, 4, 6, 4), border_radius=28, bgcolor="#1c1c1e", border=brd(1, BORDER_DIM),
-                content=ft.Row(controls=[
-                    item("archive", "🛡", "Архив"),
-                    item("ai", "✨", "ИИ / Стили"),
-                    item("chats", "💬", "Чаты"),
-                    item("settings", "⚙", "Настройки"),
-                ]),
-            ),
+            padding=pad(16, 4, 16, 16), bgcolor=BG_OLED,
+            content=glass_pill(ft.Row(controls=[
+                item("contacts", "👤", "Контакты"),
+                item("chats", "💬", "Чаты", badge=unread_total),
+                item("settings", "⚙", "Настройки", avatar=mini_avatar),
+            ], vertical_alignment=ft.CrossAxisAlignment.CENTER), padding=pad(8, 4, 8, 4), radius=32),
         )
 
     # --- Постоянные макеты экранов ---
     chats_screen_view = ft.Column(expand=True, spacing=6, controls=[
-        ft.Container(padding=pad(14, 8, 14, 2), content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
-            ft.Container(padding=pad(12, 6, 12, 6), border_radius=18, bgcolor=BG_SURFACE, on_click=lambda e: asyncio.create_task(load_dialogs()), content=txt("🔄", size=13)),
+        ft.Container(padding=pad(16, 54, 16, 2), content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
+            glass_pill(txt("Изм.", size=13, color=TEXT_MAIN), padding=pad(14, 8, 14, 8), on_click=lambda e: asyncio.create_task(load_dialogs()), radius=22),
             txt("Чаты", size=17, weight=ft.FontWeight.BOLD),
-            ft.Container(width=36, height=36, border_radius=18, bgcolor=ACCENT, alignment=ft.alignment.center, on_click=lambda e: open_screen("ai"), content=txt("✨", size=16)),
+            ft.Row(spacing=8, controls=[
+                glass_pill(txt("⌕", size=19, color=TEXT_MAIN), padding=pad(12, 6, 12, 6), on_click=lambda e: setattr(search_field, "focus", True), radius=22),
+                ft.Container(width=36, height=36, border_radius=18, bgcolor=ACCENT_SOFT, alignment=ft.alignment.center, on_click=lambda e: open_screen("ai"), content=txt("＋", size=20, color="#ffffff")),
+            ]),
         ])),
         ft.Container(padding=pad(14, 0, 14, 4), content=search_field),
-        ft.Container(padding=pad(16, 0, 16, 0), content=status_bar_txt),
         chats_col,
     ])
 
     chat_screen_view = ft.Column(expand=True, spacing=0, controls=[
-        ft.Container(padding=pad(8, 8, 10, 8), bgcolor=BG_BAR, border=brd(), content=ft.Row(spacing=6, controls=[
-            ft.Container(padding=pad(8, 6, 8, 6), border_radius=14, bgcolor=BG_SURFACE, on_click=lambda e: open_screen("chats"), content=txt("←", size=16, weight=ft.FontWeight.BOLD)),
-            ft.Container(expand=True, on_click=open_profile, content=ft.Row(spacing=8, controls=[hdr_av, ft.Column(expand=True, spacing=1, controls=[hdr_title, hdr_sub])])),
+        ft.Container(padding=pad(12, 54, 12, 8), bgcolor=BG_OLED, content=ft.Row(spacing=8, controls=[
+            glass_pill(ft.Row(spacing=3, tight=True, controls=[txt("‹", size=27, color=TEXT_MAIN), *([ft.Container(padding=pad(5, 2, 5, 2), border_radius=9, bgcolor=ACCENT_SOFT, content=txt(str(sum(int(getattr(d, "unread_count", 0) or 0) for d in state["dialogs_main"])), size=9, color="#ffffff"))] if any(getattr(d, "unread_count", 0) for d in state["dialogs_main"]) else [])]), padding=pad(10, 3, 10, 3), on_click=lambda e: open_screen("chats"), radius=24),
+            glass_pill(ft.Container(expand=True, on_click=open_profile, content=ft.Column(spacing=1, horizontal_alignment=ft.CrossAxisAlignment.CENTER, controls=[hdr_title, hdr_sub])), padding=pad(12, 7, 12, 7), radius=24),
+            glass_pill(hdr_av, padding=pad(5, 5, 5, 5), on_click=open_profile, radius=24),
             hdr_cp_btn, hdr_tgt_btn, hdr_mode_btn,
-        ])),
-        ft.Stack(expand=True, controls=[wp_img_layer, wp_scrim, ft.Container(left=0, right=0, top=0, bottom=0, padding=pad(10, 8, 10, 8), content=msgs_col)]),
+        ], alignment=ft.MainAxisAlignment.CENTER)),
+        ft.Container(expand=True, bgcolor=BG_OLED, content=ft.Stack(expand=True, controls=[ft.Container(left=0, right=0, top=0, bottom=0, padding=pad(10, 8, 10, 8), bgcolor=BG_OLED, content=msgs_col)])),
         sticker_panel,
         attach_preview,
-        ft.Container(padding=pad(8, 6, 8, 8), bgcolor=BG_BAR, border=brd(), content=ft.Row(spacing=6, controls=[
-            ft.Container(width=36, height=36, border_radius=18, bgcolor=BG_INPUT, alignment=ft.alignment.center, on_click=lambda e: asyncio.create_task(trigger_file_pick("attach")), content=txt("📎", size=16)),
-            msg_input,
-            ft.Container(width=36, height=36, border_radius=18, bgcolor=BG_INPUT, alignment=ft.alignment.center, on_click=lambda e: toggle_stickers(), content=txt("😊", size=16)),
-            ai_draft_btn,
-            ft.Container(width=36, height=36, border_radius=18, bgcolor=ACCENT, alignment=ft.alignment.center, on_click=send_msg, content=txt("➤", size=15)),
+        ft.Container(padding=pad(10, 6, 10, 12), bgcolor=BG_OLED, content=ft.Row(spacing=8, controls=[
+            glass_pill(ft.Container(width=34, height=34, alignment=ft.alignment.center, on_click=lambda e: asyncio.create_task(trigger_file_pick("attach")), content=txt("📎", size=16)), padding=pad(3, 3, 3, 3), radius=22),
+            glass_pill(ft.Row(spacing=4, controls=[
+                msg_input,
+                ft.Container(width=32, height=32, alignment=ft.alignment.center, on_click=lambda e: toggle_stickers(), content=txt("😊", size=16)),
+                ai_draft_btn,
+            ]), padding=pad(8, 2, 6, 2), radius=24),
+            ft.Container(width=40, height=40, border_radius=20, bgcolor=ACCENT_SOFT, alignment=ft.alignment.center, on_click=send_msg, content=txt("➤", size=16, color="#ffffff")),
         ])),
     ])
 
     def open_screen(sc):
+        if sc == "contacts":
+            sc = "chats"
         state["screen"] = sc
         if sc == "chat":
             root_slot.content = chat_screen_view
         elif sc == "profile":
-            root_slot.content = ft.Container(expand=True, padding=14, bgcolor=BG_APP, content=prof_col)
+            root_slot.content = ft.Container(expand=True, padding=0, bgcolor=BG_OLED, content=prof_col)
         else:
-            top = chats_screen_view if sc == "chats" else (build_ai_screen() if sc == "ai" else (build_archive_screen() if sc == "archive" else build_settings_screen()))
+            if sc == "chats":
+                top = chats_screen_view
+            elif sc == "ai":
+                top = build_ai_screen()
+            elif sc == "archive":
+                top = build_archive_screen()
+            elif sc == "tp_settings":
+                top = build_telepulse_settings_screen()
+            else:
+                top = build_settings_screen()
             root_slot.content = ft.Column(expand=True, spacing=0, controls=[ft.Container(expand=True, content=top), build_bottom_nav()])
         upd()
 
