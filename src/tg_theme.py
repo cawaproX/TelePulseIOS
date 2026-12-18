@@ -3,11 +3,45 @@ import flet as ft
 
 BG_OLED = "#000000"
 CARD_BG = "#1C1C1E"
-GLASS_BG = "#B81C1C1E"
+GLASS_BG = "#CC1C1C1E"
 GLASS_BORDER = "#38383A"
 ACCENT_PINK = "#FF4D8D"
 MSG_OUT_GRADIENT = ["#8E244D", "#C85A53"]
 MSG_IN_BG = "#1E1E20"
+
+
+def _padding_method(name):
+    padding_cls = getattr(ft, "Padding", None)
+    method = getattr(padding_cls, name, None) if padding_cls else None
+    return method or getattr(ft.padding, name)
+
+
+def _alignment_center():
+    alignment_cls = getattr(ft, "Alignment", None)
+    center = getattr(alignment_cls, "CENTER", None) if alignment_cls else None
+    if center is not None:
+        return center
+    alignment_module = getattr(ft, "alignment", None)
+    center = getattr(alignment_module, "center", None) if alignment_module else None
+    return center if center is not None else alignment_cls(0, 0)
+
+
+def _padding_only(**kwargs):
+    return _padding_method("only")(**kwargs)
+
+
+def _padding_symmetric(**kwargs):
+    return _padding_method("symmetric")(**kwargs)
+
+
+def _padding_all(value):
+    return _padding_method("all")(value)
+
+
+def _border_all(*args):
+    border_cls = getattr(ft, "Border", None)
+    method = getattr(border_cls, "all", None) if border_cls else None
+    return method(*args) if method else ft.border.all(*args)
 
 
 def glass_pill(content, padding=None, on_click=None, radius=30):
@@ -15,9 +49,9 @@ def glass_pill(content, padding=None, on_click=None, radius=30):
         content=content,
         padding=padding,
         on_click=on_click,
+        # The translucent background avoids version-specific blur APIs.
         bgcolor=GLASS_BG,
-        blur=ft.Blur(20, 20),
-        border=ft.border.all(0.5, GLASS_BORDER),
+        border=_border_all(0.5, GLASS_BORDER),
         border_radius=radius,
     )
 
@@ -30,7 +64,7 @@ def ios_settings_row(title, icon, icon_bg, value="", on_click=None):
                     content=ft.Icon(icon, color=ft.Colors.WHITE, size=17),
                     width=28,
                     height=28,
-                    alignment=ft.Alignment.CENTER,
+                    alignment=_alignment_center(),
                     bgcolor=icon_bg,
                     border_radius=7,
                 ),
@@ -41,7 +75,7 @@ def ios_settings_row(title, icon, icon_bg, value="", on_click=None):
             spacing=12,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
-        padding=ft.padding.symmetric(horizontal=14, vertical=10),
+        padding=_padding_symmetric(horizontal=14, vertical=10),
         on_click=on_click,
     )
 
@@ -53,7 +87,7 @@ def ios_settings_group(rows):
             controls.append(
                 ft.Container(
                     content=ft.Divider(height=1, thickness=0.5, color="#38383A"),
-                    padding=ft.padding.only(left=54),
+                    padding=_padding_only(left=54),
                 )
             )
         controls.append(row)
@@ -76,7 +110,7 @@ def tg_chat_tile(avatar, title, subtitle, time_str, unread=0, pinned=False, mute
                 content=ft.Text(str(unread), size=11, color=ft.Colors.WHITE, weight=ft.FontWeight.BOLD),
                 bgcolor=badge_bg,
                 border_radius=12,
-                padding=ft.padding.symmetric(horizontal=7, vertical=3),
+                padding=_padding_method("symmetric")(horizontal=7, vertical=3),
             )
         )
     return ft.Container(
@@ -90,7 +124,7 @@ def tg_chat_tile(avatar, title, subtitle, time_str, unread=0, pinned=False, mute
                             height=54,
                             border_radius=27,
                             clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
-                            alignment=ft.Alignment.CENTER,
+                            alignment=_alignment_center(),
                         ),
                         ft.Column(
                             controls=[
@@ -112,12 +146,12 @@ def tg_chat_tile(avatar, title, subtitle, time_str, unread=0, pinned=False, mute
                 ),
                 ft.Container(
                     content=ft.Divider(height=1, thickness=0.5, color="#38383A"),
-                    padding=ft.padding.only(left=66),
+                    padding=_padding_only(left=66),
                 ),
             ],
             spacing=0,
         ),
-        padding=ft.padding.only(left=12, top=7, right=12),
+        padding=_padding_only(left=12, top=7, right=12),
         on_click=on_click,
     )
 
