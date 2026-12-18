@@ -1,5 +1,5 @@
 {
-  "version": "1.2.15",
+  "version": "1.2.16",
   "notes": "Подгрузка старых сообщений из истории чата по кнопке сверху (offset_id)",
   "files": [
     "app_core.py",
@@ -12,6 +12,7 @@
     "qr_auth.py",
     "realtime_engine.py",
     "telepulse_fixes.py",
-    "tg_metadata.py"
+    "tg_metadata.py",
+    "tg_theme.py"
   ]
 }
