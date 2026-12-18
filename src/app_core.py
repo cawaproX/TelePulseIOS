@@ -65,12 +65,8 @@ from datetime import datetime
 
 import flet as ft
 _ELEVATED_BUTTON = getattr(ft, "ElevatedButton", getattr(ft, "Button", None))
-try:
-    _DROPDOWN_PARAMS = inspect.signature(ft.Dropdown).parameters
-except (TypeError, ValueError):
-    _DROPDOWN_PARAMS = {}
-_DROPDOWN_CHANGE_EVENT = "on_change" if "on_change" in _DROPDOWN_PARAMS else "on_select"
-from tg_theme import BG_OLED, MSG_IN_BG, MSG_OUT_GRADIENT, glass_pill, ios_settings_group, ios_settings_row, render_tg_markdown, tg_chat_tile
+_DROPDOWN_CHANGE_EVENT = "on_change"
+from tg_theme import BG_OLED, MSG_IN_BG, glass_pill, ios_settings_group, ios_settings_row, render_tg_markdown, tg_chat_tile
 from deepseek_client import (fetch_available_models, fetch_remote_balance_async, get_model_cost_hint, load_deepseek_config, save_deepseek_config, ask_deepseek)
 from telethon import TelegramClient, events
 from telethon.errors import SessionPasswordNeededError
@@ -1169,8 +1165,8 @@ async def main(page: ft.Page):
         parts.append(ft.Row(alignment=ft.MainAxisAlignment.END, tight=True, controls=[meta_row(f"{views}{ts}", io)]))
 
         bw = 260 if (m.photo or m.video) else (285 if len(body) > 32 else None)
-        bubble_style = {"gradient": ft.LinearGradient(colors=MSG_OUT_GRADIENT)} if io else {"bgcolor": MSG_IN_BG}
-        bub = ft.Container(width=bw, padding=pad(12, 8, 12, 7), border_radius=18, on_click=tog_menu, content=ft.Column(spacing=4, tight=True, controls=parts), **bubble_style)
+        bubble_color = BG_BUBBLE_OUT if io else MSG_IN_BG
+        bub = ft.Container(width=bw, padding=pad(12, 8, 12, 7), border_radius=18, bgcolor=bubble_color, on_click=tog_menu, content=ft.Column(spacing=4, tight=True, controls=parts))
         return ft.Row(alignment=ft.MainAxisAlignment.END if io else ft.MainAxisAlignment.START, controls=[
             ft.Column(spacing=3, tight=True, horizontal_alignment=ft.CrossAxisAlignment.END if io else ft.CrossAxisAlignment.START, controls=[bub, fbadge, rx_slot, menu])
         ])
@@ -1914,7 +1910,7 @@ async def main(page: ft.Page):
                     glass_pill(txt("Изм.", size=13), padding=pad(12, 8, 12, 8), on_click=lambda e: toast("Редактирование профиля", ACCENT_SOFT), radius=22),
                 ]),
             ]),
-            ft.Container(width=84, height=84, border_radius=42, clip_behavior=ft.ClipBehavior.ANTI_ALIAS, alignment=ft.Alignment.CENTER, content=make_avatar(getattr(me, "id", 0), mname, 84)),
+            ft.Container(width=84, height=84, border_radius=42, clip_behavior=ft.ClipBehavior.ANTI_ALIAS, alignment=ft.alignment.center, content=make_avatar(getattr(me, "id", 0), mname, 84)),
             txt(mname, size=20, weight=ft.FontWeight.BOLD),
             txt(msub or "Telegram", size=13, color=TEXT_SUB),
         ]))
@@ -2808,4 +2804,45 @@ if "main" in globals() and callable(main):
         except Exception as _ex2:
             print("telepulse_fixes post-init:", _ex2)
         return res
+
+if "main" in globals() and callable(main):
+    _tp_main_before_ui_error_handler = main
+
+    async def main(page):
+        try:
+            return await _tp_main_before_ui_error_handler(page)
+        except Exception:
+            error_details = traceback.format_exc()
+            page._tp_ui_build_failed = True
+            page.clean()
+
+            async def _run_ota_update():
+                from ota_updater import check_for_updates, download_update, install_staged_update
+                update = await check_for_updates()
+                if not update.get("ok"):
+                    raise RuntimeError(update.get("error", "Не удалось проверить OTA"))
+                if not update.get("has_update"):
+                    return
+                downloaded = await download_update(update)
+                if not downloaded.get("ok"):
+                    raise RuntimeError(downloaded.get("error", "Не удалось загрузить OTA"))
+                installed = install_staged_update()
+                if not installed.get("ok"):
+                    raise RuntimeError(installed.get("error", "Не удалось установить OTA"))
+                reload_app = globals().get("_TP_OTA_RELOAD")
+                if reload_app:
+                    await reload_app()
+
+            def _start_ota_update(e=None):
+                page.run_task(_run_ota_update)
+
+            button_cls = getattr(ft, "ElevatedButton", None) or getattr(ft, "Button", None)
+            error_controls = [
+                ft.Text("Ошибка сборки интерфейса:", color="red", size=18, weight=ft.FontWeight.BOLD),
+                ft.Text(error_details, color="white", size=12, selectable=True),
+            ]
+            if button_cls is not None:
+                error_controls.append(button_cls("Обновить OTA", on_click=_start_ota_update))
+            page.add(ft.SafeArea(expand=True, content=ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, controls=error_controls)))
+            page.update()
 
