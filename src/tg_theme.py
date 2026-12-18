@@ -1,0 +1,150 @@
+import re
+import flet as ft
+
+BG_OLED = "#000000"
+CARD_BG = "#1C1C1E"
+GLASS_BG = "#B81C1C1E"
+GLASS_BORDER = "#38383A"
+ACCENT_PINK = "#FF4D8D"
+MSG_OUT_GRADIENT = ["#8E244D", "#C85A53"]
+MSG_IN_BG = "#1E1E20"
+
+
+def glass_pill(content, padding=None, on_click=None, radius=30):
+    return ft.Container(
+        content=content,
+        padding=padding,
+        on_click=on_click,
+        bgcolor=GLASS_BG,
+        blur=ft.Blur(20, 20),
+        border=ft.border.all(0.5, GLASS_BORDER),
+        border_radius=radius,
+    )
+
+
+def ios_settings_row(title, icon, icon_bg, value="", on_click=None):
+    return ft.Container(
+        content=ft.Row(
+            controls=[
+                ft.Container(
+                    content=ft.Icon(icon, color=ft.Colors.WHITE, size=17),
+                    width=28,
+                    height=28,
+                    alignment=ft.Alignment.CENTER,
+                    bgcolor=icon_bg,
+                    border_radius=7,
+                ),
+                ft.Text(title, color=ft.Colors.WHITE, expand=True),
+                ft.Text(value, color="#8E8E93") if value else ft.Container(),
+                ft.Text(">", color="#636366", size=20),
+            ],
+            spacing=12,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+        padding=ft.padding.symmetric(horizontal=14, vertical=10),
+        on_click=on_click,
+    )
+
+
+def ios_settings_group(rows):
+    controls = []
+    for index, row in enumerate(rows):
+        if index:
+            controls.append(
+                ft.Container(
+                    content=ft.Divider(height=1, thickness=0.5, color="#38383A"),
+                    padding=ft.padding.only(left=54),
+                )
+            )
+        controls.append(row)
+    return ft.Container(
+        content=ft.Column(controls=controls, spacing=0),
+        bgcolor=CARD_BG,
+        border_radius=14,
+        clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+    )
+
+
+def tg_chat_tile(avatar, title, subtitle, time_str, unread=0, pinned=False, muted=False, on_click=None):
+    badge_bg = "#3A3A3C" if muted else "#FF3B6B"
+    trailing = [ft.Text(time_str, size=12, color="#8E8E93")]
+    if pinned:
+        trailing.append(ft.Icon(ft.Icons.PUSH_PIN, size=14, color="#8E8E93"))
+    if unread:
+        trailing.append(
+            ft.Container(
+                content=ft.Text(str(unread), size=11, color=ft.Colors.WHITE, weight=ft.FontWeight.BOLD),
+                bgcolor=badge_bg,
+                border_radius=12,
+                padding=ft.padding.symmetric(horizontal=7, vertical=3),
+            )
+        )
+    return ft.Container(
+        content=ft.Column(
+            controls=[
+                ft.Row(
+                    controls=[
+                        ft.Container(
+                            content=avatar,
+                            width=54,
+                            height=54,
+                            border_radius=27,
+                            clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+                            alignment=ft.Alignment.CENTER,
+                        ),
+                        ft.Column(
+                            controls=[
+                                ft.Row(
+                                    controls=[
+                                        ft.Text(title, color=ft.Colors.WHITE, weight=ft.FontWeight.W_600, expand=True, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                                        ft.Row(controls=trailing, spacing=6, tight=True),
+                                    ],
+                                    spacing=8,
+                                ),
+                                ft.Text(subtitle, color="#8E8E93", size=14, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                            ],
+                            spacing=4,
+                            expand=True,
+                        ),
+                    ],
+                    spacing=12,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                ft.Container(
+                    content=ft.Divider(height=1, thickness=0.5, color="#38383A"),
+                    padding=ft.padding.only(left=66),
+                ),
+            ],
+            spacing=0,
+        ),
+        padding=ft.padding.only(left=12, top=7, right=12),
+        on_click=on_click,
+    )
+
+
+def render_tg_markdown(text):
+    pattern = re.compile(r"\*\*(.+?)\*\*|\[([^\]]+)\]\((https?://[^\s)]+)\)")
+    spans = []
+    position = 0
+    for match in pattern.finditer(text or ""):
+        if match.start() > position:
+            spans.append(ft.TextSpan((text or "")[position:match.start()]))
+        if match.group(1) is not None:
+            spans.append(
+                ft.TextSpan(
+                    match.group(1),
+                    style=ft.TextStyle(weight=ft.FontWeight.BOLD),
+                )
+            )
+        else:
+            spans.append(
+                ft.TextSpan(
+                    match.group(2),
+                    url=match.group(3),
+                    style=ft.TextStyle(color=ACCENT_PINK, decoration=ft.TextDecoration.UNDERLINE),
+                )
+            )
+        position = match.end()
+    if position < len(text or ""):
+        spans.append(ft.TextSpan((text or "")[position:]))
+    return ft.Text(spans=spans)
