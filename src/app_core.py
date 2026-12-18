@@ -64,6 +64,12 @@ import urllib.request
 from datetime import datetime
 
 import flet as ft
+_ELEVATED_BUTTON = getattr(ft, "ElevatedButton", getattr(ft, "Button", None))
+try:
+    _DROPDOWN_PARAMS = inspect.signature(ft.Dropdown).parameters
+except (TypeError, ValueError):
+    _DROPDOWN_PARAMS = {}
+_DROPDOWN_CHANGE_EVENT = "on_change" if "on_change" in _DROPDOWN_PARAMS else "on_select"
 from tg_theme import BG_OLED, MSG_IN_BG, MSG_OUT_GRADIENT, glass_pill, ios_settings_group, ios_settings_row, render_tg_markdown, tg_chat_tile
 from deepseek_client import (fetch_available_models, fetch_remote_balance_async, get_model_cost_hint, load_deepseek_config, save_deepseek_config, ask_deepseek)
 from telethon import TelegramClient, events
@@ -1954,7 +1960,7 @@ async def main(page: ft.Page):
         ds_status = txt("", size=12, color=TEXT_SUB)
         ds_balance = txt(f"Токены: {int(ds_cfg.get('tokens_spent') or 0):,} из {int(ds_cfg.get('token_budget') or 2000000):,}".replace(",", " "), size=12, color="#7BC862")
         read_receipts = ft.Switch(label="Отчёт о прочтении", value=bool(ds_cfg.get("read_receipts", True)))
-        ds_models = ft.Dropdown(label="Доступные модели", value=ds_cfg.get("model", "deepseek-v4.1-flash"), options=[ft.dropdown.Option(x) for x in ["deepseek-v4.1-flash", "deepseek-v4-pro", "deepseek-v4-flash"]], text_size=13, on_change=lambda e: setattr(ds_model, "value", ds_models.value))
+        ds_models = ft.Dropdown(label="Доступные модели", value=ds_cfg.get("model", "deepseek-v4.1-flash"), options=[ft.dropdown.Option(x) for x in ["deepseek-v4.1-flash", "deepseek-v4-pro", "deepseek-v4-flash"]], text_size=13, **{_DROPDOWN_CHANGE_EVENT: lambda e: setattr(ds_model, "value", ds_models.value)})
         ds_model.value = ds_models.value
 
         def reset_ds_counter():
@@ -2519,7 +2525,7 @@ def _tp_open_ai_control_center(page: ft.Page):
         label="Все модели сервера (нажми «Загрузить все»)",
         value=init_m,
         border_radius=12,
-        on_change=_on_dd,
+        **{_DROPDOWN_CHANGE_EVENT: _on_dd},
         options=[
             ft.dropdown.Option("deepseek-v4.1-flash", f"deepseek-v4.1-flash • {_tp_model_hint('deepseek-v4.1-flash')}"),
             ft.dropdown.Option("deepseek-v4-pro", f"deepseek-v4-pro • {_tp_model_hint('deepseek-v4-pro')}"),
@@ -2628,9 +2634,9 @@ def _tp_open_ai_control_center(page: ft.Page):
                 bal_lbl,
                 ft.Row(
                     [
-                        ft.ElevatedButton("Загрузить все", on_click=lambda e: page.run_task(_load_models), expand=True),
-                        ft.ElevatedButton("Сохранить", on_click=_save, expand=True),
-                        ft.ElevatedButton("Тест", on_click=lambda e: page.run_task(_test_ai), expand=True),
+                        _ELEVATED_BUTTON("Загрузить все", on_click=lambda e: page.run_task(_load_models), expand=True),
+                        _ELEVATED_BUTTON("Сохранить", on_click=_save, expand=True),
+                        _ELEVATED_BUTTON("Тест", on_click=lambda e: page.run_task(_test_ai), expand=True),
                     ],
                     spacing=6,
                 ),
@@ -2639,12 +2645,12 @@ def _tp_open_ai_control_center(page: ft.Page):
                 ft.Divider(color="#333336"),
                 ft.Row(
                     [
-                        ft.ElevatedButton(
+                        _ELEVATED_BUTTON(
                             "Уведомления и Буфер",
                             on_click=lambda e: (_close(), _tp_open_notify_modal(page) if _tp_open_notify_modal else None),
                             expand=True,
                         ),
-                        ft.ElevatedButton(
+                        _ELEVATED_BUTTON(
                             "Удалённые (Архив)",
                             on_click=lambda e: (_close(), _tp_open_archive_modal(page) if _tp_open_archive_modal else None),
                             expand=True,
@@ -2721,27 +2727,6 @@ if "main" in globals():
                         page.run_task(_bg_fetch_avatars)
 
             _tp_reg_hook(_on_rt_event)
-
-        # Плавающая кнопка «ИИ / Увед. / Архив» вверху справа (доступна сразу после OTA!)
-        ai_hub_btn = ft.Container(
-            top=52,
-            right=14,
-            bgcolor="#2481CC",
-            border_radius=18,
-            padding=ft.padding.symmetric(horizontal=11, vertical=7),
-            content=ft.GestureDetector(
-                on_tap=lambda e: _tp_open_ai_control_center(page),
-                content=ft.Row(
-                    [
-                        ft.Icon(ft.Icons.AUTO_AWESOME, color="#FFFFFF", size=15),
-                        ft.Text("ИИ • Архив", color="#FFFFFF", size=12, weight=ft.FontWeight.BOLD),
-                    ],
-                    spacing=4,
-                    tight=True,
-                ),
-            ),
-        )
-        page.overlay.append(ai_hub_btn)
 
         if _tp_open_attach_menu is not None and "state" in globals():
             def _open_media_sheet(e):
