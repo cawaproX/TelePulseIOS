@@ -3,7 +3,6 @@ import base64
 import gc
 import importlib
 import io
-import inspect
 import sys
 import flet as ft
 
@@ -13,12 +12,7 @@ _ELEVATED_BUTTON = getattr(ft, "ElevatedButton", getattr(ft, "Button", None))
 
 
 def _dropdown_change_kwargs(handler):
-    try:
-        params = inspect.signature(ft.Dropdown).parameters
-    except (TypeError, ValueError):
-        params = {}
-    event_name = "on_change" if "on_change" in params else "on_select"
-    return {event_name: handler}
+    return {"on_change": handler}
 
 
 def _padding_all(value):
