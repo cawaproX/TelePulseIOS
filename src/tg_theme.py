@@ -53,15 +53,11 @@ def glass_pill(content, padding=None, on_click=None, radius=30, expand=None, **k
         on_click=on_click,
         expand=expand,
         gradient=ft.LinearGradient(
-            colors=["#2E141416", "#4A1E1E22", "#28101012"],
-            stops=[0.0, 0.5, 1.0],
+            colors=["#453A3A3E", "#2818181B"],
             begin=ft.alignment.top_left,
             end=ft.alignment.bottom_right,
         ),
-        border=ft.border.only(
-            top=ft.BorderSide(width=0.8 + fresnel_r0, color="#78FFFFFF"),
-            bottom=ft.BorderSide(width=0.8, color="#45FFFFFF"),
-        ),
+        border=ft.border.all(0.9, "#66FFFFFF"),
         border_radius=radius,
         **kwargs,
     )
