@@ -44,14 +44,18 @@ def _border_all(*args):
     return method(*args) if method else ft.border.all(*args)
 
 
-def glass_pill(content, padding=None, on_click=None, radius=30):
+def glass_pill(content, padding=None, on_click=None, radius=30, expand=None):
     return ft.Container(
         content=content,
         padding=padding,
         on_click=on_click,
-        # The translucent background avoids version-specific blur APIs.
-        bgcolor=GLASS_BG,
-        border=_border_all(0.5, GLASS_BORDER),
+        expand=expand,
+        gradient=ft.LinearGradient(
+            colors=["#CC2C2C2E", "#99161618"],
+            begin=ft.alignment.top_left,
+            end=ft.alignment.bottom_right,
+        ),
+        border=ft.border.all(0.8, "#45FFFFFF"),
         border_radius=radius,
     )
 
@@ -152,6 +156,7 @@ def tg_chat_tile(avatar, title, subtitle, time_str, unread=0, pinned=False, mute
             spacing=0,
         ),
         padding=_padding_only(left=12, top=7, right=12),
+        bgcolor="#141416" if pinned else "#000000",
         on_click=on_click,
     )
 
