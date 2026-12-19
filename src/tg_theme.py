@@ -45,17 +45,23 @@ def _border_all(*args):
 
 
 def glass_pill(content, padding=None, on_click=None, radius=30, expand=None, **kwargs):
+    n1, n2 = 1.0, 1.5
+    fresnel_r0 = ((n1 - n2) / (n1 + n2)) ** 2
     return ft.Container(
         content=content,
         padding=padding,
         on_click=on_click,
         expand=expand,
         gradient=ft.LinearGradient(
-            colors=["#CC2C2C2E", "#99161618"],
+            colors=["#2E141416", "#4A1E1E22", "#28101012"],
+            stops=[0.0, 0.5, 1.0],
             begin=ft.alignment.top_left,
             end=ft.alignment.bottom_right,
         ),
-        border=ft.border.all(0.8, "#45FFFFFF"),
+        border=ft.border.only(
+            top=ft.BorderSide(width=0.8 + fresnel_r0, color="#78FFFFFF"),
+            bottom=ft.BorderSide(width=0.8, color="#45FFFFFF"),
+        ),
         border_radius=radius,
         **kwargs,
     )
