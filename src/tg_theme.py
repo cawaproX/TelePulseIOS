@@ -44,7 +44,7 @@ def _border_all(*args):
     return method(*args) if method else ft.border.all(*args)
 
 
-def glass_pill(content, padding=None, on_click=None, radius=30, expand=None):
+def glass_pill(content, padding=None, on_click=None, radius=30, expand=None, **kwargs):
     return ft.Container(
         content=content,
         padding=padding,
@@ -57,6 +57,7 @@ def glass_pill(content, padding=None, on_click=None, radius=30, expand=None):
         ),
         border=ft.border.all(0.8, "#45FFFFFF"),
         border_radius=radius,
+        **kwargs,
     )
 
 
