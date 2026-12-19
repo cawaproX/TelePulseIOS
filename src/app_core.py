@@ -2094,7 +2094,7 @@ async def main(page: ft.Page):
                     call_rows.append(ft.Container(padding=pad(14, 10, 14, 10), on_click=lambda ev, d=dialog: asyncio.create_task(open_chat(d)), content=ft.Row(spacing=10, controls=[make_avatar(dialog.id, name, 40), ft.Column(expand=True, spacing=2, controls=[txt(name, size=14, weight=ft.FontWeight.BOLD), txt(str(getattr(message, "date", "")), size=11, color=TEXT_SUB)]), txt("☎", size=18, color="#34C759")])))
             if not call_rows:
                 call_rows.append(ft.Container(expand=True, alignment=ft.alignment.center, padding=20, content=txt("В загруженных диалогах нет записей о звонках.", size=13, color=TEXT_SUB, lines=3)))
-            return ft.Column(expand=True, controls=[ft.Container(padding=pad(16, 54, 16, 12), content=txt("Недавние звонки", size=20, weight=ft.FontWeight.BOLD)), ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, controls=call_rows)])
+            return ft.Column(expand=True, controls=[ft.Container(padding=pad(16, 48, 16, 12), content=txt("Недавние звонки", size=20, weight=ft.FontWeight.BOLD)), ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, controls=call_rows)])
 
         telegram_rows = [
             ("Избранное", ft.Icons.STAR, "#007AFF", open_favorites),
@@ -2275,11 +2275,11 @@ async def main(page: ft.Page):
                 glass_pill(txt("⛶" if not state.get("news_expanded") else "↙", size=18), padding=pad(11, 6, 11, 6), on_click=lambda e: (state.__setitem__("news_expanded", not state.get("news_expanded")), open_screen("news")), radius=22),
             ])
             return ft.Column(expand=True, spacing=8, controls=[
-                ft.Container(padding=pad(16, 52, 16, 4), content=header),
+                ft.Container(padding=pad(16, 48, 16, 4), content=header),
                 ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, controls=rows),
             ])
         return ft.Column(expand=True, spacing=0, controls=[
-            ft.Container(padding=pad(16, 54, 16, 12), content=txt(title, size=20, weight=ft.FontWeight.BOLD)),
+            ft.Container(padding=pad(16, 48, 16, 12), content=txt(title, size=20, weight=ft.FontWeight.BOLD)),
             ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, controls=rows),
         ])
 
@@ -2339,9 +2339,9 @@ async def main(page: ft.Page):
 
     # --- Постоянные макеты экранов ---
     chats_screen_view = ft.Column(expand=True, spacing=6, controls=[
-        ft.Container(padding=pad(16, 54, 16, 2), content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
+        ft.Container(padding=pad(16, 48, 16, 2), content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
             glass_pill(txt("Изм.", size=13, color=TEXT_MAIN), padding=pad(14, 8, 14, 8), on_click=lambda e: asyncio.create_task(load_dialogs()), radius=22),
-            txt("Чаты", size=17, weight=ft.FontWeight.BOLD),
+            ft.Row(spacing=6, vertical_alignment=ft.CrossAxisAlignment.END, controls=[txt("Чаты", size=17, weight=ft.FontWeight.BOLD), txt("1.2.22", size=10, color="#6E6E73")]),
             ft.Row(spacing=8, controls=[
                 glass_pill(txt("⌕", size=19, color=TEXT_MAIN), padding=pad(12, 6, 12, 6), on_click=lambda e: setattr(search_field, "focus", True), radius=22),
                 ft.Container(width=36, height=36, border_radius=18, bgcolor=ACCENT_SOFT, alignment=ft.alignment.center, on_click=lambda e: open_screen("ai"), content=txt("＋", size=20, color="#ffffff")),
@@ -2352,7 +2352,7 @@ async def main(page: ft.Page):
     ])
 
     chat_screen_view = ft.Column(expand=True, spacing=0, controls=[
-        ft.Container(padding=pad(12, 54, 12, 8), bgcolor=BG_OLED, content=ft.Row(spacing=8, controls=[
+        ft.Container(padding=pad(12, 48, 12, 8), bgcolor=BG_OLED, content=ft.Row(spacing=8, controls=[
             glass_pill(ft.Row(spacing=3, tight=True, controls=[txt("‹", size=27, color=TEXT_MAIN), *([ft.Container(padding=pad(5, 2, 5, 2), border_radius=9, bgcolor=ACCENT_SOFT, content=txt(str(sum(int(getattr(d, "unread_count", 0) or 0) for d in state["dialogs_main"])), size=9, color="#ffffff"))] if any(getattr(d, "unread_count", 0) for d in state["dialogs_main"]) else [])]), padding=pad(10, 3, 10, 3), on_click=lambda e: open_screen("chats"), radius=24),
             glass_pill(ft.Container(expand=True, on_click=open_profile, content=ft.Column(spacing=1, horizontal_alignment=ft.CrossAxisAlignment.CENTER, controls=[hdr_title, hdr_sub])), padding=pad(12, 7, 12, 7), radius=24),
             glass_pill(hdr_av, padding=pad(5, 5, 5, 5), on_click=open_profile, radius=24),
@@ -2392,7 +2392,7 @@ async def main(page: ft.Page):
                         call_rows.append(ft.Container(padding=pad(14, 10, 14, 10), on_click=lambda ev, d=call_dialog: asyncio.create_task(open_chat(d)), content=ft.Row(spacing=10, controls=[make_avatar(call_dialog.id, call_name, 40), ft.Column(expand=True, spacing=2, controls=[txt(call_name, size=14, weight=ft.FontWeight.BOLD), txt(str(getattr(call_message, "date", "")), size=11, color=TEXT_SUB)]), txt("☎", size=18, color="#34C759")])))
                 if not call_rows:
                     call_rows.append(ft.Container(expand=True, alignment=ft.alignment.center, padding=20, content=txt("В загруженных диалогах нет записей о звонках.", size=13, color=TEXT_SUB, lines=3)))
-                top = ft.Column(expand=True, controls=[ft.Container(padding=pad(16, 54, 16, 12), content=txt("Недавние звонки", size=20, weight=ft.FontWeight.BOLD)), ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, controls=call_rows)])
+                top = ft.Column(expand=True, controls=[ft.Container(padding=pad(16, 48, 16, 12), content=txt("Недавние звонки", size=20, weight=ft.FontWeight.BOLD)), ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, controls=call_rows)])
             elif sc == "news":
                 top = build_dialogs_feed("news", "Новости")
             elif sc == "ai":
@@ -2405,7 +2405,7 @@ async def main(page: ft.Page):
                 top = build_settings_screen()
             stack_controls = [ft.Container(expand=True, content=top)]
             if not (sc == "news" and state.get("news_expanded")):
-                stack_controls.append(ft.Container(left=0, right=0, bottom=0, content=build_bottom_nav()))
+                stack_controls.append(ft.Column(expand=True, alignment=ft.MainAxisAlignment.END, controls=[ft.Container(content=build_bottom_nav(), padding=ft.padding.only(left=14, right=14, bottom=14))]))
             root_slot.content = ft.Stack(expand=True, controls=stack_controls)
         upd()
 
@@ -2606,10 +2606,11 @@ async def main(page: ft.Page):
         ]),
     )
 
-    page.add(ft.SafeArea(expand=True, content=ft.Stack(expand=True, controls=[
+    page.padding = 0
+    page.add(ft.Stack(expand=True, controls=[
         ft.Container(expand=True, content=root_slot),
         viewer_overlay,
-    ])))
+    ]))
 
     if os.path.exists(SESSION_PATH + ".session") and cfg.get("api_id") and cfg.get("api_hash"):
         root_slot.content = ft.Container(expand=True, alignment=ft.alignment.center, content=ft.Column(tight=True, horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=12, controls=[ft.ProgressRing(color=ACCENT), txt("Подключаюсь к Telegram...", color=TEXT_SUB)]))
@@ -3135,6 +3136,6 @@ if "main" in globals() and callable(main):
             ]
             if button_cls is not None:
                 error_controls.append(button_cls("Обновить OTA", on_click=_start_ota_update))
-            page.add(ft.SafeArea(expand=True, content=ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, controls=error_controls)))
+            page.add(ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, controls=error_controls))
             page.update()
 
