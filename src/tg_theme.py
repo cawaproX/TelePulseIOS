@@ -160,6 +160,7 @@ def tg_chat_tile(avatar, title, subtitle, time_str, unread=0, pinned=False, mute
         ),
         padding=_padding_only(left=12, top=7, right=12),
         bgcolor="#141416" if pinned else "#000000",
+        border=ft.border.only(bottom=ft.BorderSide(0.6, "#2C2C2E")) if pinned else None,
         on_click=on_click,
     )
 
