@@ -2341,7 +2341,7 @@ async def main(page: ft.Page):
     chats_screen_view = ft.Column(expand=True, spacing=6, controls=[
         ft.Container(padding=pad(16, 48, 16, 2), content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
             glass_pill(txt("Изм.", size=13, color=TEXT_MAIN), padding=pad(14, 8, 14, 8), on_click=lambda e: asyncio.create_task(load_dialogs()), radius=22),
-            ft.Row(spacing=6, vertical_alignment=ft.CrossAxisAlignment.END, controls=[txt("Чаты", size=17, weight=ft.FontWeight.BOLD), txt("1.2.22", size=10, color="#6E6E73")]),
+            ft.Row(spacing=6, vertical_alignment=ft.CrossAxisAlignment.END, controls=[txt("Чаты", size=17, weight=ft.FontWeight.BOLD), txt("1.2.23", size=10, color="#6E6E73")]),
             ft.Row(spacing=8, controls=[
                 glass_pill(txt("⌕", size=19, color=TEXT_MAIN), padding=pad(12, 6, 12, 6), on_click=lambda e: setattr(search_field, "focus", True), radius=22),
                 ft.Container(width=36, height=36, border_radius=18, bgcolor=ACCENT_SOFT, alignment=ft.alignment.center, on_click=lambda e: open_screen("ai"), content=txt("＋", size=20, color="#ffffff")),
@@ -2403,10 +2403,15 @@ async def main(page: ft.Page):
                 top = build_telepulse_settings_screen()
             else:
                 top = build_settings_screen()
-            stack_controls = [ft.Container(expand=True, content=top)]
+            root_controls = [ft.Container(expand=True, content=top)]
             if not (sc == "news" and state.get("news_expanded")):
-                stack_controls.append(ft.Column(expand=True, alignment=ft.MainAxisAlignment.END, controls=[ft.Container(content=build_bottom_nav(), padding=ft.padding.only(left=14, right=14, bottom=14))]))
-            root_slot.content = ft.Stack(expand=True, controls=stack_controls)
+                root_controls.append(ft.Container(
+                    height=76,
+                    bgcolor="#000000",
+                    padding=ft.padding.only(left=14, right=14, top=6, bottom=12),
+                    content=build_bottom_nav(),
+                ))
+            root_slot.content = ft.Column(expand=True, spacing=0, controls=root_controls)
         upd()
 
     # --- Слушатели Telethon (реалтайм при открытом приложении) ---
