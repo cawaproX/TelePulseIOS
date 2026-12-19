@@ -665,6 +665,8 @@ async def main(page: ft.Page):
 
     msg_input = ft.TextField(hint_text="Сообщение...", expand=True, height=40, text_size=14, bgcolor="transparent", color=TEXT_MAIN, border_color="transparent", border_radius=20, content_padding=pad(14, 8, 14, 8))
     ai_draft_btn = ft.Container(width=36, height=36, border_radius=18, bgcolor="#4a1936", alignment=ft.alignment.center, visible=state["ai_mode"] != "off", content=txt("✨", size=15))
+    input_sparkle_btn = ft.Container(width=32, height=32, border_radius=16, bgcolor="#4a1936", alignment=ft.alignment.center, content=txt("✨", size=15))
+    composer_action = ft.Container(width=40, height=40, border_radius=20, bgcolor=ACCENT_SOFT, alignment=ft.alignment.center, content=txt("🎤", size=16, color="#ffffff"))
     attach_preview = ft.Container(visible=False, padding=pad(12, 8, 12, 8), bgcolor=BG_SURFACE, border=brd())
 
     st_tabs_row = ft.Row(scroll=ft.ScrollMode.AUTO, spacing=6)
@@ -855,6 +857,7 @@ async def main(page: ft.Page):
             toast(f"❌ {ex}", "#f87171")
 
     ai_draft_btn.on_click = make_manual_draft
+    input_sparkle_btn.on_click = make_manual_draft
 
     # --- Стикеры ---
     def toggle_stickers(force=None):
@@ -1263,6 +1266,15 @@ async def main(page: ft.Page):
 
     msg_input.on_submit = send_msg
 
+    def update_composer_action(e=None):
+        has_text = bool((msg_input.value or "").strip() or state.get("pending_media"))
+        composer_action.content = txt("➤" if has_text else "🎤", size=16, color="#ffffff")
+        composer_action.on_click = send_msg if has_text else lambda e: toast("Запись голосового сообщения недоступна", TEXT_SUB)
+        upd()
+
+    msg_input.on_change = update_composer_action
+    composer_action.on_click = lambda e: toast("Запись голосового сообщения недоступна", TEXT_SUB)
+
     # --- Открытие чата (полноэкранный режим iOS) ---
     async def _mark_chat_read(target, max_id=0, dlg=None):
         try:
@@ -1457,11 +1469,13 @@ async def main(page: ft.Page):
                     gs = getattr(res, "gifts", []) or []
                     if not gs: prof_tab_body.controls.append(txt("Подарков нет.", size=13, color=TEXT_SUB))
                     else:
-                        g = ft.Row(wrap=True, spacing=8, run_spacing=8)
+                        screen_width = getattr(page, "width", None) or 390
+                        gift_width = max(88, (screen_width - 48) / 3)
+                        g = ft.Row(wrap=True, spacing=8, run_spacing=8, alignment=ft.MainAxisAlignment.START)
                         for x in gs:
                             ig = getattr(x, "gift", x)
-                            g.controls.append(ft.Container(width=105, padding=10, border_radius=12, bgcolor=BG_SURFACE, content=ft.Column(horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=4, controls=[txt("🎁", size=28), txt(getattr(ig, "title", None) or "Подарок", size=11, lines=1), txt(f"⭐ {getattr(ig, 'stars', '')}", size=10, color=ACCENT_SOFT)])))
-                        prof_tab_body.controls.append(g)
+                            g.controls.append(ft.Container(width=gift_width, padding=10, border_radius=12, bgcolor=BG_SURFACE, content=ft.Column(horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=4, controls=[txt("🎁", size=28), txt(getattr(ig, "title", None) or "Подарок", size=11, lines=1), txt(f"⭐ {getattr(ig, 'stars', '')}", size=10, color=ACCENT_SOFT)])))
+                        prof_tab_body.controls.append(ft.Container(expand=True, content=g))
                 else:
                     prof_tab_body.controls.append(txt("Подарки доступны только для профилей пользователей.", size=12, color=TEXT_SUB))
             else:
@@ -1499,6 +1513,12 @@ async def main(page: ft.Page):
     async def open_profile(e=None, ent_override=None, return_screen="chat"):
         ent = ent_override or state["chat"]
         if not ent: return
+        avatar_file = av_path(getattr(ent, "id", 0))
+        if state.get("tg") and getattr(ent, "photo", None) and (not os.path.exists(avatar_file) or os.path.getsize(avatar_file) == 0):
+            try:
+                await state["tg"].download_profile_photo(ent, file=avatar_file, download_big=False)
+            except Exception:
+                pass
         open_screen("profile")
         prof_col.controls.clear()
         prof_col.controls.append(txt("⏳ Загружаю профиль...", color=TEXT_SUB))
@@ -1529,6 +1549,7 @@ async def main(page: ft.Page):
         if bday_s: info.append(txt(f"🎂 {bday_s}", size=13, color=TEXT_SUB))
 
         prof_col.controls.clear()
+        profile_width = getattr(page, "width", None) or 390
         prof_col.controls.extend([
             ft.Container(height=54),
             ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
@@ -1536,21 +1557,21 @@ async def main(page: ft.Page):
                 txt("Профиль", size=15, weight=ft.FontWeight.BOLD),
                 ft.Container(width=60),
             ]),
-            ft.Column(horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=8, controls=[make_avatar(ent.id, profile_title, 92), txt(profile_title, size=22, weight=ft.FontWeight.BOLD), txt(sub, size=13, color=TEXT_SUB)]),
+            ft.Container(width=profile_width, alignment=ft.alignment.center, content=ft.Column(horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=8, controls=[make_avatar(ent.id, profile_title, 92), txt(profile_title, size=22, weight=ft.FontWeight.BOLD, text_align=ft.TextAlign.CENTER), txt(sub, size=13, color=TEXT_SUB, text_align=ft.TextAlign.CENTER)])),
         ])
         if info:
             info_rows = []
             if getattr(ent, "username", None): info_rows.append(ios_settings_row("Имя пользователя", ft.Icons.ALTERNATE_EMAIL, "#007AFF", value=f"@{ent.username}"))
             if getattr(ent, "phone", None): info_rows.append(ios_settings_row("Телефон", ft.Icons.PHONE, "#34C759", value=f"+{ent.phone}"))
             if bday_s: info_rows.append(ios_settings_row("День рождения", ft.Icons.CAKE, "#FF2D55", value=bday_s))
-            if info_rows: prof_col.controls.append(ios_settings_group(info_rows))
+            if info_rows: prof_col.controls.append(ft.Container(width=profile_width, content=ios_settings_group(info_rows)))
             if about:
-                prof_col.controls.append(ft.Container(padding=14, border_radius=14, bgcolor=BG_SURFACE, content=txt(about, size=14, sel=True)))
+                prof_col.controls.append(ft.Container(width=profile_width, padding=14, border_radius=14, bgcolor=BG_SURFACE, content=txt(about, size=14, sel=True)))
         prof_col.controls.append(ft.Row(scroll=ft.ScrollMode.AUTO, spacing=6, controls=[
             ft.Container(padding=pad(14, 8, 14, 8), border_radius=18, bgcolor="#2C2C2E", on_click=lambda e, k=k: asyncio.create_task(load_prof_tab(ent, k)), content=txt(lbl, size=12, weight=ft.FontWeight.BOLD))
             for lbl, k in [("🎁 Подарки", "gifts"), ("🖼 Медиа", "media"), ("📄 Файлы", "files"), ("🔗 Ссылки", "links")]
         ]))
-        prof_col.controls.append(prof_tab_body)
+        prof_col.controls.append(ft.Container(width=profile_width, content=prof_tab_body))
         upd()
         await load_prof_tab(ent, "gifts" if isinstance(ent, User) else "media")
 
@@ -1891,6 +1912,47 @@ async def main(page: ft.Page):
         except Exception as ex:
             wp_picker_col.controls.clear(); wp_picker_col.controls.append(txt(f"❌ {ex}", size=11, color="#f87171")); upd()
 
+    def show_settings_notice(title, message):
+        overlay = ft.Container(
+            expand=True,
+            alignment=ft.alignment.center,
+            bgcolor="#99000000",
+            content=ft.Container(
+                width=320,
+                padding=18,
+                border_radius=18,
+                bgcolor=BG_SURFACE,
+                content=ft.Column(
+                    tight=True,
+                    spacing=12,
+                    controls=[
+                        txt(title, size=17, weight=ft.FontWeight.BOLD),
+                        txt(message, size=13, color=TEXT_SUB),
+                        ft.TextButton("Понятно", on_click=lambda e: close_notice()),
+                    ],
+                ),
+            ),
+        )
+
+        def close_notice():
+            if overlay in page.overlay:
+                page.overlay.remove(overlay)
+            upd()
+
+        page.overlay.append(overlay)
+        upd()
+
+    def open_favorites(e=None):
+        me = state.get("me")
+        saved = next((d for d in state.get("dialogs", []) if getattr(d, "id", None) == getattr(me, "id", None) or "saved messages" in (getattr(d, "name", "") or "").lower() or "избран" in (getattr(d, "name", "") or "").lower()), None)
+        if saved:
+            asyncio.create_task(open_chat(saved))
+        else:
+            show_settings_notice("Избранное", "Чат «Избранное» пока не найден. Обнови список чатов и попробуй снова.")
+
+    def settings_action(title, message):
+        return lambda e: show_settings_notice(title, message)
+
     def build_settings_screen():
         me = state.get("me")
         mname = " ".join(filter(None, [getattr(me, "first_name", ""), getattr(me, "last_name", "")])) if me else "Профиль"
@@ -1910,16 +1972,16 @@ async def main(page: ft.Page):
                     glass_pill(txt("Изм.", size=13), padding=pad(12, 8, 12, 8), on_click=lambda e: toast("Редактирование профиля", ACCENT_SOFT), radius=22),
                 ]),
             ]),
-            ft.Container(width=84, height=84, border_radius=42, clip_behavior=ft.ClipBehavior.ANTI_ALIAS, alignment=ft.alignment.center, content=make_avatar(getattr(me, "id", 0), mname, 84)),
+            ft.Container(width=84, height=84, border_radius=42, clip_behavior=ft.ClipBehavior.ANTI_ALIAS, alignment=ft.alignment.center, content=make_avatar(getattr(me, "id", 0), mname, 84), on_click=lambda e: asyncio.create_task(open_profile(ent_override=me, return_screen="settings")) if me else toast("Профиль ещё загружается")), 
             txt(mname, size=20, weight=ft.FontWeight.BOLD),
             txt(msub or "Telegram", size=13, color=TEXT_SUB),
         ]))
 
         pink = "#FF2D55"
         profile_actions = ios_settings_group([
-            ios_settings_row("Сменить эмодзи-статус", ft.Icons.EMOJI_EMOTIONS, pink),
-            ios_settings_row("Изменить цвет профиля", ft.Icons.PALETTE, "#FF375F"),
-            ios_settings_row("Изменить фотографию", ft.Icons.CAMERA_ALT, "#FF453A"),
+            ios_settings_row("Сменить эмодзи-статус", ft.Icons.EMOJI_EMOTIONS, pink, on_click=settings_action("Эмодзи-статус", "Изменение эмодзи-статуса пока недоступно в интерфейсе Telegram API.")),
+            ios_settings_row("Изменить цвет профиля", ft.Icons.PALETTE, "#FF375F", on_click=settings_action("Цвет профиля", "Настройка цвета профиля появится здесь после подключения соответствующего действия Telegram.")),
+            ios_settings_row("Изменить фотографию", ft.Icons.CAMERA_ALT, "#FF453A", on_click=settings_action("Фотография профиля", "Чтобы сменить фото, открой профиль Telegram и измени фотографию аккаунта.")),
         ])
         own_profile = ios_settings_group([ios_settings_row("Мой профиль", ft.Icons.PERSON, "#007AFF", on_click=lambda e: asyncio.create_task(open_profile(ent_override=me, return_screen="settings")) if me else toast("Профиль ещё загружается"))])
         custom = ios_settings_group([
@@ -1927,12 +1989,16 @@ async def main(page: ft.Page):
             ios_settings_row("Настройки TelePulse", ft.Icons.SETTINGS, "#FF9500", on_click=lambda e: open_screen("tp_settings")),
         ])
         telegram_rows = [
-            ("Избранное", ft.Icons.STAR, "#007AFF"), ("Недавние звонки", ft.Icons.PHONE, "#34C759"),
-            ("Контакты", ft.Icons.PERSON, "#007AFF"), ("Устройства", ft.Icons.DEVICES, "#8E8E93"),
-            ("Папки с чатами", ft.Icons.FOLDER, "#007AFF"), ("Уведомления и звуки", ft.Icons.NOTIFICATIONS, "#FF3B30"),
-            ("Конфиденциальность", ft.Icons.LOCK, "#34C759"), ("Данные и память", ft.Icons.DATA_USAGE, "#007AFF"),
+            ("Избранное", ft.Icons.STAR, "#007AFF", open_favorites),
+            ("Недавние звонки", ft.Icons.PHONE, "#34C759", settings_action("Недавние звонки", "История звонков Telegram пока не подключена.")),
+            ("Контакты", ft.Icons.PERSON, "#007AFF", lambda e: open_screen("contacts")),
+            ("Устройства", ft.Icons.DEVICES, "#8E8E93", settings_action("Устройства", "Список активных сеансов пока не подключён.")),
+            ("Папки с чатами", ft.Icons.FOLDER, "#007AFF", settings_action("Папки с чатами", "Управление папками чатов пока не подключено.")),
+            ("Уведомления и звуки", ft.Icons.NOTIFICATIONS, "#FF3B30", lambda e: open_notify_settings_modal(page)),
+            ("Конфиденциальность", ft.Icons.LOCK, "#34C759", settings_action("Конфиденциальность", "Настройки конфиденциальности Telegram пока не подключены.")),
+            ("Данные и память", ft.Icons.DATA_USAGE, "#007AFF", lambda e: open_screen("tp_settings")),
         ]
-        rows = [ios_settings_row(title, icon, color) for title, icon, color in telegram_rows]
+        rows = [ios_settings_row(title, icon, color, on_click=handler) for title, icon, color, handler in telegram_rows]
         return ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=0, controls=[
             ft.Container(height=54), me_header,
             ft.Container(padding=pad(16, 0, 16, 0), content=profile_actions),
@@ -2039,15 +2105,48 @@ async def main(page: ft.Page):
             ]))),
         ])
 
+    def build_dialogs_feed(screen, title):
+        rows = []
+        for dialog in state["dialogs_main"]:
+            entity = getattr(dialog, "entity", None)
+            is_channel = bool(getattr(entity, "broadcast", False))
+            is_contact = bool(getattr(dialog, "is_user", hasattr(entity, "first_name"))) and not bool(getattr(entity, "bot", False))
+            if (screen == "news" and is_channel) or (screen == "contacts" and is_contact):
+                name = dialog.name or "Без названия"
+                preview = (getattr(getattr(dialog, "message", None), "message", None) or " ").replace("\\n", " ")[:44]
+                rows.append(tg_chat_tile(
+                    make_avatar(dialog.id, name, 50), name, preview, "",
+                    unread=getattr(dialog, "unread_count", 0),
+                    on_click=lambda e, dlg=dialog: asyncio.create_task(open_chat(dlg)),
+                ))
+        if not rows:
+            rows.append(ft.Container(padding=pad(20, 24, 20, 24), alignment=ft.alignment.center, content=txt("Нет данных. Обновите диалоги Telegram.", size=13, color=TEXT_SUB)))
+        return ft.Column(expand=True, spacing=0, controls=[
+            ft.Container(padding=pad(16, 54, 16, 12), content=txt(title, size=20, weight=ft.FontWeight.BOLD)),
+            ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, controls=rows),
+        ])
+
     # --- Нижняя плавающая панель навигации (iOS Liquid Glass) ---
     def build_bottom_nav():
         unread_total = sum(int(getattr(d, "unread_count", 0) or 0) for d in state["dialogs_main"])
         me = state.get("me")
         me_name = " ".join(filter(None, [getattr(me, "first_name", ""), getattr(me, "last_name", "")])) or "Я"
         mini_avatar = make_avatar(getattr(me, "id", 0), me_name, 26)
+        my_avatar_path = av_path(getattr(me, "id", 0)) if me else ""
+        if me and getattr(me, "photo", None) and (not os.path.exists(my_avatar_path) or os.path.getsize(my_avatar_path) == 0) and state.get("tg"):
+            async def fetch_my_avatar():
+                try:
+                    result = await state["tg"].download_profile_photo(me, file=my_avatar_path, download_big=False)
+                    if result:
+                        open_screen(state.get("screen", "settings"))
+                except Exception:
+                    pass
+            asyncio.create_task(fetch_my_avatar())
+        current = state["screen"]
+        active_tab = current if current in ("contacts", "news", "chats") else ("settings" if current in ("settings", "tp_settings", "profile") else "chats")
 
         def item(sc, ic, lbl, badge=0, avatar=None):
-            act = state["screen"] == sc or (sc == "contacts" and state["screen"] == "chats")
+            act = active_tab == sc
             col = ACCENT_SOFT if act else TEXT_SUB
             icon = avatar if avatar is not None else txt(ic, size=18, color=col)
             icon_slot = ft.Stack(width=30, height=28, controls=[
@@ -2056,7 +2155,7 @@ async def main(page: ft.Page):
             ])
             return ft.Container(
                 expand=True, padding=pad(5, 5, 5, 5), border_radius=20,
-                on_click=lambda e: open_screen("chats" if sc == "contacts" else sc),
+                on_click=lambda e: open_screen(sc),
                 content=ft.Column(tight=True, spacing=2, horizontal_alignment=ft.CrossAxisAlignment.CENTER, controls=[icon_slot, txt(lbl, size=10, color=col, weight=ft.FontWeight.BOLD if act else None)]),
             )
 
@@ -2064,6 +2163,7 @@ async def main(page: ft.Page):
             padding=pad(16, 4, 16, 16), bgcolor=BG_OLED,
             content=glass_pill(ft.Row(controls=[
                 item("contacts", "👤", "Контакты"),
+                item("news", "📢", "Новости"),
                 item("chats", "💬", "Чаты", badge=unread_total),
                 item("settings", "⚙", "Настройки", avatar=mini_avatar),
             ], vertical_alignment=ft.CrossAxisAlignment.CENTER), padding=pad(8, 4, 8, 4), radius=32),
@@ -2097,16 +2197,13 @@ async def main(page: ft.Page):
             glass_pill(ft.Container(width=34, height=34, alignment=ft.alignment.center, on_click=lambda e: asyncio.create_task(trigger_file_pick("attach")), content=txt("📎", size=16)), padding=pad(3, 3, 3, 3), radius=22),
             glass_pill(ft.Row(spacing=4, controls=[
                 msg_input,
-                ft.Container(width=32, height=32, alignment=ft.alignment.center, on_click=lambda e: toggle_stickers(), content=txt("😊", size=16)),
-                ai_draft_btn,
-            ]), padding=pad(8, 2, 6, 2), radius=24),
-            ft.Container(width=40, height=40, border_radius=20, bgcolor=ACCENT_SOFT, alignment=ft.alignment.center, on_click=send_msg, content=txt("➤", size=16, color="#ffffff")),
+                input_sparkle_btn,
+            ]), padding=pad(8, 2, 6, 2), radius=24, expand=True),
+            composer_action,
         ])),
     ])
 
     def open_screen(sc):
-        if sc == "contacts":
-            sc = "chats"
         state["screen"] = sc
         if sc == "chat":
             root_slot.content = chat_screen_view
@@ -2115,6 +2212,10 @@ async def main(page: ft.Page):
         else:
             if sc == "chats":
                 top = chats_screen_view
+            elif sc == "contacts":
+                top = build_dialogs_feed("contacts", "Контакты")
+            elif sc == "news":
+                top = build_dialogs_feed("news", "Новости")
             elif sc == "ai":
                 top = build_ai_screen()
             elif sc == "archive":
@@ -2250,8 +2351,14 @@ async def main(page: ft.Page):
                 pass
 
     async def start_workspace():
-        try: state["me"] = await state["tg"].get_me()
-        except Exception: pass
+        try:
+            state["me"] = await state["tg"].get_me()
+            me = state["me"]
+            me_avatar = av_path(getattr(me, "id", 0))
+            if getattr(me, "photo", None) and (not os.path.exists(me_avatar) or os.path.getsize(me_avatar) == 0):
+                await state["tg"].download_profile_photo(me, file=me_avatar, download_big=False)
+        except Exception:
+            pass
         attach_listeners()
         open_screen("chats")
         asyncio.create_task(load_dialogs())
