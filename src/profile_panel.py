@@ -92,8 +92,9 @@ def attach_profile_and_ai_overlay(page: ft.Page, on_authorized_callback=None, re
         content=ft.Icon(ft.Icons.PERSON, color="#FFFFFF", size=34),
     )
 
-    name_text = ft.Text("Загрузка профиля...", size=17, weight=ft.FontWeight.BOLD, color="#FFFFFF")
-    meta_text = ft.Text("", size=12, color="#AAAAAA", text_align=ft.TextAlign.CENTER)
+    name_text = ft.Text("Профиль Telegram", size=17, weight=ft.FontWeight.BOLD, color="#FFFFFF")
+    meta_text = ft.Text("Загружаю дополнительные данные…", size=12, color="#AAAAAA", text_align=ft.TextAlign.CENTER)
+    profile_tabs = ft.Row(alignment=ft.MainAxisAlignment.CENTER, spacing=6, controls=[ft.Text(label, size=10, color="#AAAAAA") for label in ("Подарки", "Медиа", "Файлы", "Ссылки")])
 
     # --- Блок AI / DeepSeek (VoidLuv / OpenAI-совместимый шлюз) ---
     cfg = load_deepseek_config()
@@ -378,9 +379,10 @@ def attach_profile_and_ai_overlay(page: ft.Page, on_authorized_callback=None, re
                     ],
                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                 ),
-                big_avatar_slot,
+                ft.Container(alignment=_alignment_center(), content=big_avatar_slot),
                 name_text,
                 meta_text,
+                profile_tabs,
                 ft.Divider(color="#333336"),
                 ds_url_input,
                 ds_key_input,
@@ -460,24 +462,26 @@ def attach_profile_and_ai_overlay(page: ft.Page, on_authorized_callback=None, re
 
     async def _load_profile_loop():
         for _ in range(90):
-            client = _find_active_client()
-            if client is not None:
-                try:
-                    if client.is_connected() and await client.is_user_authorized():
-                        if on_authorized_callback:
-                            on_authorized_callback()
-                        start_realtime_engine(page, client)
-                        me = await client.get_me()
-                        state["me"] = me
-                        full_name = " ".join(x for x in [me.first_name, me.last_name] if x) or "Пользователь"
-                        uname = f"@{me.username}" if getattr(me, "username", None) else "без username"
-                        phone = f"+{me.phone}" if getattr(me, "phone", None) else ""
-                        name_text.value = full_name
-                        meta_text.value = f"{uname} • {phone}\nID: {me.id}".strip(" •")
-
-                        big_avatar_slot.content = ft.Text("".join(p[0].upper() for p in full_name.split()[:2]) or "Я", color="#FFFFFF", size=24, weight=ft.FontWeight.BOLD)
-                        page.update()
-
+            try:
+                client = _find_active_client()
+                me = state.get("me")
+                if client is not None and me is None:
+                    try:
+                        if client.is_connected() and await client.is_user_authorized():
+                            start_realtime_engine(page, client)
+                            me = await client.get_me()
+                            state["me"] = me
+                    except Exception:
+                        me = None
+                if me is not None:
+                    full_name = " ".join(x for x in [getattr(me, "first_name", ""), getattr(me, "last_name", "")] if x) or "Пользователь"
+                    uname = f"@{me.username}" if getattr(me, "username", None) else "без username"
+                    phone = f"+{me.phone}" if getattr(me, "phone", None) else "без телефона"
+                    name_text.value = full_name
+                    meta_text.value = f"{uname} • {phone}\nID: {me.id}"
+                    big_avatar_slot.content = ft.Text("".join(p[0].upper() for p in full_name.split()[:2]) or "Я", color="#FFFFFF", size=24, weight=ft.FontWeight.BOLD)
+                    page.update()
+                    if client is not None:
                         try:
                             buf = io.BytesIO()
                             res = await client.download_profile_photo(me, file=buf)
@@ -491,9 +495,9 @@ def attach_profile_and_ai_overlay(page: ft.Page, on_authorized_callback=None, re
                                 page.update()
                         except Exception:
                             pass
-                        return
-                except Exception:
-                    pass
+                    return
+            except Exception:
+                pass
             await asyncio.sleep(1.0)
 
     page.run_task(_load_profile_loop)
