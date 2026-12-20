@@ -632,7 +632,8 @@ async def main(page: ft.Page):
     status_bar_txt = txt("Готово", size=11, color=TEXT_SUB, lines=1)
     root_slot = ft.Container(expand=True, bgcolor=BG_APP)
     search_field = ft.TextField(hint_text="🔍 Поиск", height=38, text_size=14, bgcolor=BG_INPUT, color=TEXT_MAIN, border_color="transparent", border_radius=19, content_padding=pad(16, 6, 16, 6))
-    chats_col = ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=2, padding=ft.padding.only(bottom=100))
+    chats_col = ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=2)
+    chats_col.controls.append(ft.Container(height=100))
 
     # --- Элементы экрана чата ---
     wp_img_layer = ft.Container(left=0, right=0, top=0, bottom=0, visible=False)
