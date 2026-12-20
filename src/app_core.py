@@ -632,7 +632,7 @@ async def main(page: ft.Page):
     status_bar_txt = txt("Готово", size=11, color=TEXT_SUB, lines=1)
     root_slot = ft.Container(expand=True, bgcolor=BG_APP)
     search_field = ft.TextField(hint_text="🔍 Поиск", height=38, text_size=14, bgcolor=BG_INPUT, color=TEXT_MAIN, border_color="transparent", border_radius=19, content_padding=pad(16, 6, 16, 6))
-    chats_col = ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=2)
+    chats_col = ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=2, padding=ft.padding.only(bottom=100))
 
     # --- Элементы экрана чата ---
     wp_img_layer = ft.Container(left=0, right=0, top=0, bottom=0, visible=False)
@@ -1482,7 +1482,11 @@ async def main(page: ft.Page):
                         g = ft.Row(wrap=True, spacing=8, run_spacing=8, alignment=ft.MainAxisAlignment.START)
                         for x in gs:
                             ig = getattr(x, "gift", x)
-                            g.controls.append(ft.Container(width=gift_width, padding=10, border_radius=12, bgcolor=BG_SURFACE, content=ft.Column(horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=4, controls=[txt("🎁", size=28), txt(getattr(ig, "title", None) or "Подарок", size=11, lines=1), txt(f"⭐ {getattr(ig, 'stars', '')}", size=10, color=ACCENT_SOFT)])))
+                            slug = getattr(ig, "slug", None) or getattr(x, "slug", None) or "без slug"
+                            title = getattr(ig, "title", None) or slug
+                            price = getattr(ig, "stars", None) or getattr(ig, "stars_amount", None) or getattr(ig, "price", "—")
+                            sender = getattr(x, "from_id", None) or getattr(x, "sender", None) or "Не указан"
+                            g.controls.append(ft.Container(width=gift_width, padding=10, border_radius=12, bgcolor=BG_SURFACE, content=ft.Column(horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=4, controls=[ft.Icon(ft.Icons.CARD_GIFTCARD, size=25, color=ACCENT_SOFT), txt(title, size=11, lines=1), txt(slug, size=9, color=TEXT_SUB, lines=1), txt(f"⭐ {price}", size=10, color=ACCENT_SOFT), txt(f"От: {sender}", size=9, color=TEXT_SUB, lines=1)])))
                         prof_tab_body.controls.append(ft.Container(expand=True, content=g))
                 else:
                     prof_tab_body.controls.append(txt("Подарки доступны только для профилей пользователей.", size=12, color=TEXT_SUB))
@@ -1530,9 +1534,9 @@ async def main(page: ft.Page):
         about_slot = ft.Container(visible=False, width=profile_width, padding=14, border_radius=14, bgcolor=BG_SURFACE)
         prof_col.controls.clear()
         prof_col.controls.extend([
-            ft.Container(height=54),
+            ft.Container(height=get_top_inset(page)),
             ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
-                glass_pill(txt("‹ Настройки" if return_screen == "settings" else "‹ Чат", size=15, color="#0A84FF"), padding=pad(10, 5, 10, 5), on_click=lambda e: open_screen(return_screen), radius=20),
+                glass_pill(ft.Row(spacing=5, controls=[ft.Icon(ft.Icons.ARROW_BACK, size=17), txt("Назад", size=14)]), padding=pad(10, 5, 12, 5), on_click=lambda e: open_screen(return_screen), radius=20),
                 txt("Профиль", size=15, weight=ft.FontWeight.BOLD),
                 ft.Container(width=60),
             ]),
@@ -1557,9 +1561,15 @@ async def main(page: ft.Page):
                 client = state.get("tg")
                 if client:
                     if isinstance(ent, User):
-                        fu = getattr(await asyncio.wait_for(client(GetFullUserRequest(ent)), timeout=12), "full_user", None)
+                        try:
+                            fu = getattr(await asyncio.wait_for(client(GetFullUserRequest(ent)), timeout=12), "full_user", None)
+                        except Exception:
+                            fu = None
                         if fu:
                             about = getattr(fu, "about", "") or ""
+                            emoji_status = getattr(fu, "emoji_status", None)
+                            if emoji_status:
+                                info_slot.controls.append(txt(f"Emoji status: {emoji_status}", size=13, color=TEXT_SUB))
                             bd = getattr(fu, "birthday", None)
                             if bd: bday_s = f"{getattr(bd, 'day', '')} {RU_MONTHS.get(getattr(bd, 'month', 0), '')}"
                     elif isinstance(ent, Channel):
@@ -2047,11 +2057,24 @@ async def main(page: ft.Page):
         ]))
 
         pink = "#FF2D55"
+
+        async def _load_my_profile():
+            try:
+                from telethon.tl.functions.users import GetFullUserRequest
+                if not me or not state.get("tg"):
+                    return ["Аккаунт ещё загружается."]
+                full = await state["tg"](GetFullUserRequest(me))
+                details = getattr(full, "full_user", None)
+                emoji_status = getattr(details, "emoji_status", None)
+                return [f"Имя: {mname}", f"Телефон: {phone or 'не указан'}", f"Username: {uname or 'не указан'}", f"О себе: {getattr(details, 'about', '') or 'не указано'}", f"Emoji status: {emoji_status or 'не установлен'}"]
+            except Exception as ex:
+                return [f"Профиль Telegram временно недоступен: {ex}"]
+
         open_my_profile = lambda e: asyncio.create_task(open_profile(ent_override=me, return_screen="settings")) if me else toast("Аккаунт ещё загружается", "#fbbf24")
         profile_actions = ios_settings_group([
-            ios_settings_row("Эмодзи-статус аккаунта", ft.Icons.EMOJI_EMOTIONS, pink, on_click=open_my_profile),
-            ios_settings_row("Цвет профиля аккаунта", ft.Icons.PALETTE, "#FF375F", on_click=open_my_profile),
-            ios_settings_row("Фотография профиля", ft.Icons.CAMERA_ALT, "#FF453A", on_click=open_my_profile),
+            ios_settings_row("Сменить эмодзи-статус", ft.Icons.EMOJI_EMOTIONS, pink, on_click=lambda e: open_settings_subscreen("Сменить эмодзи-статус", ft.Icons.EMOJI_EMOTIONS, _load_my_profile)),
+            ios_settings_row("Изменить цвет профиля", ft.Icons.PALETTE, "#FF375F", on_click=lambda e: open_settings_subscreen("Изменить цвет профиля", ft.Icons.PALETTE, _load_my_profile)),
+            ios_settings_row("Изменить фотографию", ft.Icons.CAMERA_ALT, "#FF453A", on_click=lambda e: open_settings_subscreen("Изменить фотографию", ft.Icons.CAMERA_ALT, _load_my_profile)),
         ])
         own_profile = ios_settings_group([ios_settings_row("Мой профиль", ft.Icons.PERSON, "#007AFF", on_click=lambda e: asyncio.create_task(open_profile(ent_override=me, return_screen="settings")) if me else toast("Профиль ещё загружается"))])
         async def _check_ota_updates():
@@ -2079,14 +2102,57 @@ async def main(page: ft.Page):
             message = "\\n".join(f"{label}: {value}" for label, value in rows if value not in (None, "")) or "Нет доступных данных."
             show_settings_notice(title, message)
 
+        def open_settings_subscreen(title, icon=ft.Icons.SETTINGS, loader=None):
+            state["settings_detail_title"] = title
+            state["settings_detail_kind"] = "info"
+            body = ft.Column(expand=True, spacing=10, controls=[txt("Загрузка данных…" if loader else "Настройки этого раздела доступны в Telegram.", size=13, color=TEXT_SUB)])
+            back = glass_pill(ft.Row(spacing=5, controls=[ft.Icon(ft.Icons.ARROW_BACK, size=17), txt("Назад", size=14)]), padding=pad(10, 6, 12, 6), on_click=lambda e: open_screen("settings"), radius=22)
+            view = ft.Column(expand=True, spacing=0, controls=[ft.Container(padding=pad(14, get_top_inset(page), 14, 12), content=ft.Row(spacing=12, controls=[back, ft.Icon(icon, size=20, color=ACCENT_SOFT), txt(title, size=17, weight=ft.FontWeight.BOLD)])), ft.Container(expand=True, padding=pad(16, 8, 16, 100), content=body)])
+            root_slot.content = ft.Stack(expand=True, controls=[ft.Container(expand=True, content=view), ft.Container(left=14, right=14, bottom=18, height=68, content=build_bottom_nav())])
+            upd()
+            if loader:
+                async def load_data():
+                    try:
+                        rows = await loader()
+                        body.controls = [ft.Container(padding=10, border_radius=12, bgcolor=BG_SURFACE, content=ft.Text(str(row), size=13, color=TEXT_MAIN, selectable=True)) for row in (rows or ["Нет доступных данных."])]
+                    except Exception as ex:
+                        body.controls = [txt(f"Не удалось загрузить данные: {ex}", size=13, color=TEXT_SUB)]
+                    upd()
+                asyncio.create_task(load_data())
+
+        async def _load_sessions():
+            from telethon.tl.functions.account import GetAuthorizationsRequest
+            result = await state["tg"](GetAuthorizationsRequest())
+            auths = getattr(result, "authorizations", []) or []
+            return [f"{getattr(a, 'device_model', 'Устройство')} · {getattr(a, 'platform', '')} · {getattr(a, 'app_name', '')}\n{getattr(a, 'ip', '')} · {getattr(a, 'country', '')} · {'Текущая сессия' if getattr(a, 'current', False) else getattr(a, 'date_active', '')}" for a in auths]
+
         def show_sessions(e=None):
-            try:
-                client = state.get("tg")
-                dc = getattr(getattr(client, "session", None), "dc_id", "—")
-                auth = bool(getattr(getattr(client, "session", None), "auth_key", None))
-                show_account_data("Устройства и сессия", [("Аккаунт", mname), ("Телефон", phone), ("Username", uname), ("ID Telegram", getattr(me, "id", "—")), ("Дата-центр", dc), ("Авторизована", "Да" if auth else "Нет")])
-            except Exception as ex:
-                show_settings_notice("Устройства и сессия", str(ex))
+            open_settings_subscreen("Устройства", ft.Icons.DEVICES, _load_sessions)
+
+        async def _load_notify_settings():
+            from telethon.tl.functions.account import GetNotifySettingsRequest
+            from telethon.tl.types import InputNotifyUsers
+            result = await state["tg"](GetNotifySettingsRequest(InputNotifyUsers()))
+            return [f"Настройки уведомлений Telegram для пользователей: {result}"]
+
+        def show_notifications(e=None):
+            open_settings_subscreen("Уведомления и звуки", ft.Icons.NOTIFICATIONS, _load_notify_settings)
+
+        def show_folders(e=None):
+            async def _load_folders():
+                from telethon.tl.functions.messages import GetDialogFiltersRequest
+                result = await state["tg"](GetDialogFiltersRequest())
+                return [getattr(f, "title", f"Папка {getattr(f, 'id', '')}") for f in (getattr(result, "filters", None) or result or []) if getattr(f, "id", 0) > 0]
+            open_settings_subscreen("Папки с чатами", ft.Icons.FOLDER, _load_folders)
+
+        def show_privacy(e=None):
+            open_settings_subscreen("Конфиденциальность", ft.Icons.LOCK)
+
+        def show_data_storage(e=None):
+            open_settings_subscreen("Данные и память", ft.Icons.DATA_USAGE)
+
+        def show_setting_info(title, icon):
+            return lambda e: open_settings_subscreen(title, icon)
 
         def show_recent_calls(e=None):
             open_screen("calls")
@@ -2104,14 +2170,14 @@ async def main(page: ft.Page):
             return ft.Column(expand=True, controls=[ft.Container(padding=pad(16, 48, 16, 12), content=txt("Недавние звонки", size=20, weight=ft.FontWeight.BOLD)), ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, controls=call_rows)])
 
         telegram_rows = [
-            ("Избранное", ft.Icons.STAR, "#007AFF", open_favorites),
-            ("Недавние звонки", ft.Icons.PHONE, "#34C759", show_recent_calls),
-            ("Контакты", ft.Icons.PERSON, "#007AFF", lambda e: open_screen("contacts")),
+            ("Избранное", ft.Icons.STAR, "#007AFF", show_setting_info("Избранное", ft.Icons.STAR)),
+            ("Недавние звонки", ft.Icons.PHONE, "#34C759", show_setting_info("Недавние звонки", ft.Icons.PHONE)),
+            ("Контакты", ft.Icons.PERSON, "#007AFF", show_setting_info("Контакты", ft.Icons.PERSON)),
             ("Устройства", ft.Icons.DEVICES, "#8E8E93", show_sessions),
-            ("Папки с чатами", ft.Icons.FOLDER, "#007AFF", open_chat_folders),
-            ("Уведомления и звуки", ft.Icons.NOTIFICATIONS, "#FF3B30", lambda e: open_notify_settings_modal(page)),
-            ("Конфиденциальность", ft.Icons.LOCK, "#34C759", lambda e: show_account_data("Аккаунт и конфиденциальность", [("Имя", mname), ("Телефон", phone), ("Username", uname), ("ID Telegram", getattr(me, "id", "—")), ("Статус", fmt_status(me) if me else "Нет данных")])),
-            ("Данные и память", ft.Icons.DATA_USAGE, "#007AFF", lambda e: open_screen("tp_settings")),
+            ("Папки с чатами", ft.Icons.FOLDER, "#007AFF", show_folders),
+            ("Уведомления и звуки", ft.Icons.NOTIFICATIONS, "#FF3B30", show_notifications),
+            ("Конфиденциальность", ft.Icons.LOCK, "#34C759", show_privacy),
+            ("Данные и память", ft.Icons.DATA_USAGE, "#007AFF", show_data_storage),
         ]
         rows = [ios_settings_row(title, icon, color, on_click=handler) for title, icon, color, handler in telegram_rows]
         return ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=0, controls=[
@@ -2298,36 +2364,37 @@ async def main(page: ft.Page):
         me = state.get("me")
         me_name = " ".join(filter(None, [getattr(me, "first_name", ""), getattr(me, "last_name", "")])) or "Я"
         mini_avatar = make_avatar(getattr(me, "id", 0), me_name, 26)
-        my_avatar_path = av_path(getattr(me, "id", 0)) if me else ""
-        if me and getattr(me, "photo", None) and (not os.path.exists(my_avatar_path) or os.path.getsize(my_avatar_path) == 0) and state.get("tg"):
-            async def fetch_my_avatar():
-                try:
-                    result = await state["tg"].download_profile_photo(me, file=my_avatar_path, download_big=False)
-                    if result:
-                        open_screen(state.get("screen", "settings"))
-                except Exception:
-                    pass
-            asyncio.create_task(fetch_my_avatar())
+        if me and getattr(me, "photo", None) and state.get("tg"):
+            avatar_path = av_path(getattr(me, "id", 0))
+            if not os.path.exists(avatar_path) or os.path.getsize(avatar_path) == 0:
+                async def fetch_my_avatar():
+                    try:
+                        await state["tg"].download_profile_photo(me, file=avatar_path, download_big=False)
+                        if state.get("screen") in ("settings", "tp_settings", "profile"):
+                            open_screen(state.get("screen", "settings"))
+                    except Exception:
+                        pass
+                asyncio.create_task(fetch_my_avatar())
         current = state["screen"]
-        active_tab = current if current in ("contacts", "news", "chats") else ("settings" if current in ("settings", "tp_settings", "profile") else "chats")
+        active_tab = current if current in ("calls", "news", "chats") else ("settings" if current in ("settings", "tp_settings", "profile") else "chats")
 
         nav_tab_slots.clear()
 
         def item(sc, ic, lbl, badge=0, avatar=None):
             act = active_tab == sc
             col = "#FF4D8D" if act else "#E5E5EA"
-            icon = avatar if avatar is not None else txt(ic, size=22, color=col)
+            icon = avatar if avatar is not None else ft.Icon(ic, size=21, color=col)
             if avatar is not None:
                 icon.width = 22
                 icon.height = 22
             label = txt(lbl, size=10, color=col, weight=ft.FontWeight.BOLD if act else None)
             icon_slot = ft.Stack(width=26, height=24, controls=[
                 ft.Container(width=26, height=24, alignment=ft.alignment.center, content=icon),
-                ft.Container(visible=bool(badge), right=-8, top=-3, padding=pad(5, 1, 5, 1), border_radius=9, bgcolor=ACCENT_SOFT, content=txt(str(badge) if badge < 100 else "99+", size=9, color="#ffffff", weight=ft.FontWeight.BOLD)),
+                ft.Container(visible=bool(badge), right=-7, top=-3, width=17, height=17, alignment=ft.alignment.center, border_radius=9, bgcolor="#FF3B3B", content=txt(str(badge) if badge < 100 else "99+", size=8, color="#ffffff", weight=ft.FontWeight.BOLD)),
             ])
             slot = ft.Container(
-                padding=pad(8, 4, 8, 4), border_radius=28,
-                bgcolor="#990A0A0C" if act else "#00000000",
+                padding=pad(9, 4, 9, 4), border_radius=28,
+                bgcolor="#B80A0A0C" if act else "#00000000",
                 on_click=lambda e: open_screen(sc),
                 content=ft.Column(tight=True, spacing=2, horizontal_alignment=ft.CrossAxisAlignment.CENTER, controls=[icon_slot, label]),
             )
@@ -2335,16 +2402,15 @@ async def main(page: ft.Page):
             return slot
 
         return ft.Container(
-            padding=pad(16, 4, 16, 12),
             content=glass_pill(ft.Row(
                 alignment=ft.MainAxisAlignment.SPACE_AROUND,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 spacing=0,
                 controls=[
-                    item("contacts", "👤", "Контакты"),
-                    item("news", "📢", "Новости"),
-                    item("chats", "💬", "Чаты", badge=unread_total),
-                    item("settings", "⚙", "Настройки"),
+                    item("calls", ft.Icons.PHONE, "Звонки"),
+                    item("news", ft.Icons.NEWSPAPER, "Новости"),
+                    item("chats", ft.Icons.CHAT_BUBBLE, "Чаты", badge=unread_total),
+                    item("settings", ft.Icons.SETTINGS, "Настройки", avatar=ft.Container(width=22, height=22, border_radius=11, clip_behavior=ft.ClipBehavior.ANTI_ALIAS, content=mini_avatar)),
                 ],
             ), padding=pad(8, 4, 8, 4), radius=32, height=60),
         )
@@ -2353,7 +2419,7 @@ async def main(page: ft.Page):
     chats_screen_view = ft.Column(expand=True, spacing=6, controls=[
         ft.Container(padding=pad(16, get_top_inset(page), 16, 2), content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
             glass_pill(txt("Изм.", size=13, color=TEXT_MAIN), padding=pad(14, 8, 14, 8), on_click=lambda e: asyncio.create_task(load_dialogs()), radius=22),
-            ft.Row(spacing=6, vertical_alignment=ft.CrossAxisAlignment.END, controls=[txt("Чаты", size=17, weight=ft.FontWeight.BOLD), txt("1.2.24", size=10, color="#6E6E73")]),
+            ft.Row(spacing=6, vertical_alignment=ft.CrossAxisAlignment.END, controls=[txt("Чаты", size=17, weight=ft.FontWeight.BOLD), txt("1.2.25", size=10, color="#6E6E73")]),
             ft.Row(spacing=8, controls=[
                 glass_pill(txt("⌕", size=19, color=TEXT_MAIN), padding=pad(12, 6, 12, 6), on_click=lambda e: setattr(search_field, "focus", True), radius=22),
                 ft.Container(width=36, height=36, border_radius=18, bgcolor=ACCENT_SOFT, alignment=ft.alignment.center, on_click=lambda e: open_screen("ai"), content=txt("＋", size=20, color="#ffffff")),
@@ -2382,6 +2448,72 @@ async def main(page: ft.Page):
             composer_action,
         ])),
     ])
+
+    def show_settings_detail(title, kind="info"):
+        state["settings_detail_title"] = title
+        state["settings_detail_kind"] = kind
+        open_screen("settings_detail")
+
+    def build_settings_detail_screen():
+        title = state.get("settings_detail_title", "Настройки")
+        kind = state.get("settings_detail_kind", "info")
+        body = ft.Column(expand=True, spacing=10, controls=[txt("Загружаю данные Telegram…", size=13, color=TEXT_SUB)])
+        back = glass_pill(ft.Row(spacing=5, controls=[ft.Icon(ft.Icons.ARROW_BACK, size=17), txt("Назад", size=14)]), padding=pad(10, 6, 12, 6), on_click=lambda e: open_screen("settings"), radius=22)
+        view = ft.Column(expand=True, spacing=0, controls=[
+            ft.Container(padding=pad(14, get_top_inset(page), 14, 12), content=ft.Row(spacing=12, controls=[back, txt(title, size=17, weight=ft.FontWeight.BOLD)])),
+            ft.Container(expand=True, padding=pad(16, 8, 16, 100), content=body),
+        ])
+
+        async def load_details():
+            try:
+                client = state.get("tg")
+                if not client:
+                    body.controls = [txt("Подключение к Telegram ещё не готово.", size=13, color=TEXT_SUB)]
+                elif kind == "sessions":
+                    from telethon.tl.functions.account import GetAuthorizationsRequest
+                    result = await client(GetAuthorizationsRequest())
+                    auths = getattr(result, "authorizations", []) or []
+                    body.controls = [ft.Container(padding=12, border_radius=12, bgcolor=BG_SURFACE, content=txt(f"{getattr(a, 'device_model', 'Устройство')} · {getattr(a, 'platform', '')} · {getattr(a, 'app_name', '')}\\n{getattr(a, 'ip', '')} · {getattr(a, 'country', '')} · {'Текущая сессия' if getattr(a, 'current', False) else getattr(a, 'date_active', '')}", size=13)) for a in auths] or [txt("Активных сессий не найдено.", size=13, color=TEXT_SUB)]
+                elif kind == "folders":
+                    from telethon.tl.functions.messages import GetDialogFiltersRequest
+                    result = await client(GetDialogFiltersRequest())
+                    folders = [f for f in (getattr(result, "filters", None) or result or []) if getattr(f, "id", 0) > 0]
+                    body.controls = [ft.Container(padding=12, border_radius=12, bgcolor=BG_SURFACE, content=txt(getattr(f, "title", f"Папка {getattr(f, 'id', '')}"), size=14)) for f in folders] or [txt("Пользовательских папок нет.", size=13, color=TEXT_SUB)]
+                elif kind == "notifications":
+                    from telethon.tl.functions.account import GetNotifySettingsRequest
+                    from telethon.tl.types import InputNotifyUsers
+                    result = await client(GetNotifySettingsRequest(InputNotifyUsers()))
+                    body.controls = [ft.Container(padding=12, border_radius=12, bgcolor=BG_SURFACE, content=txt(str(result), size=13, selectable=True))]
+                elif kind == "gifts":
+                    client_user = state.get("me")
+                    rc = getattr(tl_payments, "GetSavedStarGiftsRequest", None) or getattr(tl_payments, "GetUserStarGiftsRequest", None)
+                    if not client_user or not rc:
+                        body.controls = [txt("Облачные подарки недоступны в этой версии Telethon.", size=13, color=TEXT_SUB)]
+                    else:
+                        peer = await client.get_input_entity(client_user)
+                        try:
+                            result = await client(rc(peer=peer, offset="", limit=18))
+                        except TypeError:
+                            result = await client(rc(user_id=peer, offset="", limit=18))
+                        gifts = getattr(result, "gifts", []) or []
+                        gift_grid = ft.Row(wrap=True, spacing=8, run_spacing=8)
+                        width = max(88, ((getattr(page, "width", None) or 390) - 48) / 3)
+                        for saved in gifts:
+                            gift = getattr(saved, "gift", saved)
+                            sender = getattr(saved, "from_id", None) or getattr(saved, "sender", None) or "Не указан"
+                            slug = getattr(gift, "slug", None) or getattr(saved, "slug", None) or "без slug"
+                            name = getattr(gift, "title", None) or slug
+                            price = getattr(gift, "stars", None) or getattr(gift, "stars_amount", None) or getattr(gift, "price", "—")
+                            gift_grid.controls.append(ft.Container(width=width, padding=10, border_radius=12, bgcolor=BG_SURFACE, content=ft.Column(horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=4, controls=[ft.Icon(ft.Icons.CARD_GIFTCARD, size=25, color=ACCENT_SOFT), txt(name, size=11, lines=1), txt(slug, size=9, color=TEXT_SUB, lines=1), txt(f"⭐ {price}", size=10), txt(f"От: {sender}", size=9, color=TEXT_SUB, lines=1)])))
+                        body.controls = [gift_grid] if gifts else [txt("Подарков нет.", size=13, color=TEXT_SUB)]
+                else:
+                    body.controls = [txt("Этот раздел открыт. Изменение параметров выполняется в Telegram.", size=13, color=TEXT_SUB)]
+            except Exception as ex:
+                body.controls = [txt(f"Данные временно недоступны: {ex}", size=13, color=TEXT_SUB)]
+            upd()
+
+        asyncio.create_task(load_details())
+        return view
 
     def open_screen(sc):
         state["screen"] = sc
@@ -2413,17 +2545,14 @@ async def main(page: ft.Page):
                 top = build_archive_screen()
             elif sc == "tp_settings":
                 top = build_telepulse_settings_screen()
+            elif sc == "settings_detail":
+                top = build_settings_detail_screen()
             else:
                 top = build_settings_screen()
-            root_controls = [ft.Container(expand=True, content=top)]
-            if not (sc == "news" and state.get("news_expanded")):
-                root_controls.append(ft.Container(
-                    height=76,
-                    bgcolor="#000000",
-                    padding=ft.padding.only(left=14, right=14, top=6, bottom=12),
-                    content=build_bottom_nav(),
-                ))
-            root_slot.content = ft.Column(expand=True, spacing=0, controls=root_controls)
+            root_slot.content = ft.Stack(expand=True, controls=[
+                ft.Container(expand=True, content=top),
+                *([ft.Container(left=14, right=14, bottom=18, height=68, content=build_bottom_nav())] if not (sc == "news" and state.get("news_expanded")) else []),
+            ])
         upd()
 
     # --- Слушатели Telethon (реалтайм при открытом приложении) ---
