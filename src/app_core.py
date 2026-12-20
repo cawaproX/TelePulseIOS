@@ -66,7 +66,7 @@ from datetime import datetime
 import flet as ft
 _ELEVATED_BUTTON = getattr(ft, "ElevatedButton", getattr(ft, "Button", None))
 _DROPDOWN_CHANGE_EVENT = "on_change"
-from tg_theme import BG_OLED, MSG_IN_BG, glass_pill, ios_settings_group, ios_settings_row, render_tg_markdown, tg_chat_tile
+from tg_theme import BG_OLED, MSG_IN_BG, glass_pill, get_top_inset, ios_settings_group, ios_settings_row, render_tg_markdown, tg_chat_tile
 from deepseek_client import (fetch_available_models, fetch_remote_balance_async, get_model_cost_hint, load_deepseek_config, save_deepseek_config, ask_deepseek)
 from telethon import TelegramClient, events
 from telethon.errors import SessionPasswordNeededError
@@ -574,16 +574,16 @@ async def main(page: ft.Page):
     # --- Модальный просмотрщик изображений на весь экран ---
     viewer_img_slot = ft.Container(expand=True, alignment=ft.alignment.center)
     viewer_overlay = ft.Container(
-        visible=False, left=0, right=0, top=0, bottom=0, bgcolor="#f0000000", padding=16,
-        content=ft.Column(
-            expand=True,
-            controls=[
-                ft.Row(alignment=ft.MainAxisAlignment.END, controls=[
-                    ft.Container(padding=pad(14, 8, 14, 8), border_radius=18, bgcolor=BG_SURFACE, on_click=lambda e: close_viewer(), content=txt("✕ Закрыть", size=13, weight=ft.FontWeight.BOLD))
-                ]),
-                viewer_img_slot,
-            ],
-        ),
+        visible=False, left=0, right=0, top=0, bottom=0, bgcolor="#f0000000",
+        content=ft.Stack(expand=True, controls=[
+            ft.Container(left=0, right=0, top=0, bottom=0, padding=16, content=viewer_img_slot),
+            ft.Container(
+                width=40, height=40, top=get_top_inset(page) + 4, right=16,
+                border_radius=20, bgcolor="#991C1C1E",
+                alignment=ft.alignment.center, on_click=lambda e: close_viewer(),
+                content=txt("✕", size=18, color="#ffffff", weight=ft.FontWeight.BOLD),
+            ),
+        ]),
     )
 
     def open_img_viewer(path):
@@ -638,7 +638,14 @@ async def main(page: ft.Page):
     wp_img_layer = ft.Container(left=0, right=0, top=0, bottom=0, visible=False)
     wp_scrim = ft.Container(left=0, right=0, top=0, bottom=0, bgcolor="#b8000000", visible=False)
     bottom_anchor = ft.Container(key="ios_bottom", height=2)
-    msgs_col = ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=6)
+
+    def blur_chat_input():
+        try:
+            msg_input.blur()
+        except Exception:
+            pass
+
+    msgs_col = ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=6, on_scroll=lambda e: blur_chat_input())
 
     def apply_wp(path):
         if path and os.path.exists(path) and os.path.getsize(path) > 0:
@@ -2308,19 +2315,19 @@ async def main(page: ft.Page):
 
         def item(sc, ic, lbl, badge=0, avatar=None):
             act = active_tab == sc
-            col = ACCENT_SOFT if act else TEXT_SUB
-            icon = avatar if avatar is not None else txt(ic, size=18, color=col)
+            col = "#FF4D8D" if act else "#E5E5EA"
+            icon = avatar if avatar is not None else txt(ic, size=22, color=col)
+            if avatar is not None:
+                icon.width = 22
+                icon.height = 22
             label = txt(lbl, size=10, color=col, weight=ft.FontWeight.BOLD if act else None)
-            icon_slot = ft.Stack(width=30, height=28, controls=[
-                ft.Container(width=30, height=28, alignment=ft.alignment.center, content=icon),
+            icon_slot = ft.Stack(width=26, height=24, controls=[
+                ft.Container(width=26, height=24, alignment=ft.alignment.center, content=icon),
                 ft.Container(visible=bool(badge), right=-8, top=-3, padding=pad(5, 1, 5, 1), border_radius=9, bgcolor=ACCENT_SOFT, content=txt(str(badge) if badge < 100 else "99+", size=9, color="#ffffff", weight=ft.FontWeight.BOLD)),
             ])
             slot = ft.Container(
-                expand=True, padding=pad(5, 5, 5, 5), border_radius=28,
-                bgcolor="#B80A0A0C" if act else "#00000000",
-                border=ft.border.all(0.8, "#38FFFFFF") if act else ft.border.all(0, "#00000000"),
-                animate=ft.Animation(320, "easeInOut"),
-                animate_position=ft.Animation(320, "easeInOut"),
+                padding=pad(8, 4, 8, 4), border_radius=28,
+                bgcolor="#990A0A0C" if act else "#00000000",
                 on_click=lambda e: open_screen(sc),
                 content=ft.Column(tight=True, spacing=2, horizontal_alignment=ft.CrossAxisAlignment.CENTER, controls=[icon_slot, label]),
             )
@@ -2328,20 +2335,25 @@ async def main(page: ft.Page):
             return slot
 
         return ft.Container(
-            padding=pad(16, 4, 16, 16),
-            content=glass_pill(ft.Row(controls=[
-                item("contacts", "👤", "Контакты"),
-                item("news", "📢", "Новости"),
-                item("chats", "💬", "Чаты", badge=unread_total),
-                item("settings", "⚙", "Настройки", avatar=mini_avatar),
-            ], vertical_alignment=ft.CrossAxisAlignment.CENTER), padding=pad(8, 4, 8, 4), radius=32),
+            padding=pad(16, 4, 16, 12),
+            content=glass_pill(ft.Row(
+                alignment=ft.MainAxisAlignment.SPACE_AROUND,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                spacing=0,
+                controls=[
+                    item("contacts", "👤", "Контакты"),
+                    item("news", "📢", "Новости"),
+                    item("chats", "💬", "Чаты", badge=unread_total),
+                    item("settings", "⚙", "Настройки"),
+                ],
+            ), padding=pad(8, 4, 8, 4), radius=32, height=60),
         )
 
     # --- Постоянные макеты экранов ---
     chats_screen_view = ft.Column(expand=True, spacing=6, controls=[
-        ft.Container(padding=pad(16, 48, 16, 2), content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
+        ft.Container(padding=pad(16, get_top_inset(page), 16, 2), content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
             glass_pill(txt("Изм.", size=13, color=TEXT_MAIN), padding=pad(14, 8, 14, 8), on_click=lambda e: asyncio.create_task(load_dialogs()), radius=22),
-            ft.Row(spacing=6, vertical_alignment=ft.CrossAxisAlignment.END, controls=[txt("Чаты", size=17, weight=ft.FontWeight.BOLD), txt("1.2.23", size=10, color="#6E6E73")]),
+            ft.Row(spacing=6, vertical_alignment=ft.CrossAxisAlignment.END, controls=[txt("Чаты", size=17, weight=ft.FontWeight.BOLD), txt("1.2.24", size=10, color="#6E6E73")]),
             ft.Row(spacing=8, controls=[
                 glass_pill(txt("⌕", size=19, color=TEXT_MAIN), padding=pad(12, 6, 12, 6), on_click=lambda e: setattr(search_field, "focus", True), radius=22),
                 ft.Container(width=36, height=36, border_radius=18, bgcolor=ACCENT_SOFT, alignment=ft.alignment.center, on_click=lambda e: open_screen("ai"), content=txt("＋", size=20, color="#ffffff")),
@@ -2352,7 +2364,7 @@ async def main(page: ft.Page):
     ])
 
     chat_screen_view = ft.Column(expand=True, spacing=0, controls=[
-        ft.Container(padding=pad(12, 48, 12, 8), bgcolor=BG_OLED, content=ft.Row(spacing=8, controls=[
+        ft.Container(padding=pad(12, get_top_inset(page), 12, 8), bgcolor=BG_OLED, content=ft.Row(spacing=8, controls=[
             glass_pill(ft.Row(spacing=3, tight=True, controls=[txt("‹", size=27, color=TEXT_MAIN), *([ft.Container(padding=pad(5, 2, 5, 2), border_radius=9, bgcolor=ACCENT_SOFT, content=txt(str(sum(int(getattr(d, "unread_count", 0) or 0) for d in state["dialogs_main"])), size=9, color="#ffffff"))] if any(getattr(d, "unread_count", 0) for d in state["dialogs_main"]) else [])]), padding=pad(10, 3, 10, 3), on_click=lambda e: open_screen("chats"), radius=24),
             glass_pill(ft.Container(expand=True, on_click=open_profile, content=ft.Column(spacing=1, horizontal_alignment=ft.CrossAxisAlignment.CENTER, controls=[hdr_title, hdr_sub])), padding=pad(12, 7, 12, 7), radius=24),
             glass_pill(hdr_av, padding=pad(5, 5, 5, 5), on_click=open_profile, radius=24),
