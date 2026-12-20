@@ -2420,7 +2420,7 @@ async def main(page: ft.Page):
     chats_screen_view = ft.Column(expand=True, spacing=6, controls=[
         ft.Container(padding=pad(16, get_top_inset(page), 16, 2), content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
             glass_pill(txt("Изм.", size=13, color=TEXT_MAIN), padding=pad(14, 8, 14, 8), on_click=lambda e: asyncio.create_task(load_dialogs()), radius=22),
-            ft.Row(spacing=6, vertical_alignment=ft.CrossAxisAlignment.END, controls=[txt("Чаты", size=17, weight=ft.FontWeight.BOLD), txt("1.2.25", size=10, color="#6E6E73")]),
+            ft.Row(spacing=6, vertical_alignment=ft.CrossAxisAlignment.END, controls=[txt("Чаты", size=17, weight=ft.FontWeight.BOLD), txt("1.2.27", size=10, color="#6E6E73")]),
             ft.Row(spacing=8, controls=[
                 glass_pill(txt("⌕", size=19, color=TEXT_MAIN), padding=pad(12, 6, 12, 6), on_click=lambda e: setattr(search_field, "focus", True), radius=22),
                 ft.Container(width=36, height=36, border_radius=18, bgcolor=ACCENT_SOFT, alignment=ft.alignment.center, on_click=lambda e: open_screen("ai"), content=txt("＋", size=20, color="#ffffff")),
@@ -2431,13 +2431,15 @@ async def main(page: ft.Page):
     ])
 
     chat_screen_view = ft.Column(expand=True, spacing=0, controls=[
-        ft.Container(padding=pad(12, get_top_inset(page), 12, 8), bgcolor=BG_OLED, content=ft.Row(spacing=8, controls=[
-            glass_pill(ft.Row(spacing=3, tight=True, controls=[txt("‹", size=27, color=TEXT_MAIN), *([ft.Container(padding=pad(5, 2, 5, 2), border_radius=9, bgcolor=ACCENT_SOFT, content=txt(str(sum(int(getattr(d, "unread_count", 0) or 0) for d in state["dialogs_main"])), size=9, color="#ffffff"))] if any(getattr(d, "unread_count", 0) for d in state["dialogs_main"]) else [])]), padding=pad(10, 3, 10, 3), on_click=lambda e: open_screen("chats"), radius=24),
-            glass_pill(ft.Container(expand=True, on_click=open_profile, content=ft.Column(spacing=1, horizontal_alignment=ft.CrossAxisAlignment.CENTER, controls=[hdr_title, hdr_sub])), padding=pad(12, 7, 12, 7), radius=24),
-            glass_pill(hdr_av, padding=pad(5, 5, 5, 5), on_click=open_profile, radius=24),
-            hdr_cp_btn, hdr_tgt_btn, hdr_mode_btn,
-        ], alignment=ft.MainAxisAlignment.CENTER)),
-        ft.Container(expand=True, bgcolor=BG_OLED, content=ft.Stack(expand=True, controls=[ft.Container(left=0, right=0, top=0, bottom=0, padding=pad(10, 8, 10, 8), bgcolor=BG_OLED, content=msgs_col)])),
+        ft.Container(expand=True, bgcolor=BG_OLED, content=ft.Stack(expand=True, controls=[
+            ft.Container(left=0, right=0, top=0, bottom=0, padding=pad(10, 8, 10, 8), bgcolor=BG_OLED, content=msgs_col),
+            ft.Container(left=12, right=12, top=get_top_inset(page), bgcolor=None, padding=pad(0, 0, 0, 8), content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
+                glass_pill(ft.Row(spacing=3, tight=True, controls=[txt("‹", size=27, color=TEXT_MAIN), *([ft.Container(padding=pad(5, 2, 5, 2), border_radius=9, bgcolor=ACCENT_SOFT, content=txt(str(sum(int(getattr(d, "unread_count", 0) or 0) for d in state["dialogs_main"])), size=9, color="#ffffff"))] if any(getattr(d, "unread_count", 0) for d in state["dialogs_main"]) else [])]), padding=pad(10, 3, 10, 3), on_click=lambda e: open_screen("chats"), radius=24),
+                ft.Container(expand=True, alignment=ft.alignment.center, content=glass_pill(ft.Container(on_click=open_profile, content=ft.Column(spacing=1, horizontal_alignment=ft.CrossAxisAlignment.CENTER, controls=[hdr_title, hdr_sub])), padding=pad(12, 7, 12, 7), radius=24)),
+                ft.Row(spacing=5, tight=True, controls=[glass_pill(hdr_av, padding=pad(5, 5, 5, 5), on_click=open_profile, radius=24), hdr_cp_btn, hdr_tgt_btn, hdr_mode_btn]),
+            ])),
+        ])), 
+
         sticker_panel,
         attach_preview,
         ft.Container(padding=pad(10, 6, 10, 12), bgcolor=BG_OLED, content=ft.Row(spacing=8, controls=[
