@@ -159,15 +159,15 @@ def tg_chat_tile(avatar, title, subtitle, time_str, unread=0, pinned=False, mute
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
                 ft.Container(
-                    content=ft.Divider(height=1, thickness=0.5, color="#38383A"),
+                    content=ft.Divider(height=1, thickness=0.5, color="#242428" if pinned else "#38383A"),
                     padding=_padding_only(left=66),
                 ),
             ],
             spacing=0,
         ),
         padding=_padding_only(left=12, top=7, right=12),
-        bgcolor="#141416" if pinned else "#000000",
-        border=ft.border.only(bottom=ft.BorderSide(0.6, "#2C2C2E")) if pinned else None,
+        bgcolor="#121214" if pinned else "#000000",
+        border=None,
         on_click=on_click,
     )
 
