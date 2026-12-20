@@ -355,7 +355,15 @@ def attach_profile_and_ai_overlay(page: ft.Page, on_authorized_callback=None, re
             await asyncio.sleep(0.5)
             _close_modal()
             if reload_callback:
-                await reload_callback()
+                try:
+                    await reload_callback()
+                except Exception as ex:
+                    ota_status.value = f"Обновление установлено, интерфейс не удалось перезапустить: {ex}"
+                    ota_status.color = "#FF6B6B"
+                    try:
+                        page.update()
+                    except Exception:
+                        pass
         else:
             ota_status.value = inst.get("error", "Ошибка установки")
             ota_status.color = "#FF6B6B"
