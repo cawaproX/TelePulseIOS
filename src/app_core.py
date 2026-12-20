@@ -631,7 +631,7 @@ async def main(page: ft.Page):
     # --- Базовые виджеты ---
     status_bar_txt = txt("Готово", size=11, color=TEXT_SUB, lines=1)
     root_slot = ft.Container(expand=True, bgcolor=BG_APP)
-    search_field = ft.TextField(hint_text="🔍 Поиск", height=38, text_size=14, bgcolor=BG_INPUT, color=TEXT_MAIN, border_color="transparent", border_radius=19, content_padding=pad(16, 6, 16, 6))
+    search_field = ft.TextField(hint_text="🔍 Поиск", height=38, text_size=14, bgcolor="transparent", color=TEXT_MAIN, border_color="transparent", border_radius=19, content_padding=pad(16, 6, 16, 6))
     chats_col = ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=2)
     chats_col.controls.append(ft.Container(height=100))
 
@@ -1028,10 +1028,16 @@ async def main(page: ft.Page):
                     if os.path.exists(p) and state["chat_seq"] == seq:
                         add_tr("rx", os.path.getsize(p))
                         sz = (190, 190, 95) if kind == "video_note" else (235, 155, 12)
-                        slot.content = ft.Stack(width=sz[0], height=sz[1], alignment=ft.alignment.center, controls=[
-                            img(p, w=sz[0], h=sz[1], r=sz[2], cover=True),
-                            ft.Container(width=42, height=42, border_radius=21, bgcolor="#80000000", alignment=ft.alignment.center, content=txt("▶", size=18)),
-                        ])
+                        if kind == "video_note" and getattr(slot, "content", None) is not None:
+                            try:
+                                slot.content.controls[0].content = img(p, w=sz[0], h=sz[1], r=sz[2], cover=True)
+                            except Exception:
+                                pass
+                        else:
+                            slot.content = ft.Stack(width=sz[0], height=sz[1], alignment=ft.alignment.center, controls=[
+                                img(p, w=sz[0], h=sz[1], r=sz[2], cover=True),
+                                ft.Container(width=42, height=42, border_radius=21, bgcolor="#80000000", alignment=ft.alignment.center, content=txt("▶", size=18)),
+                            ])
                         upd()
             except Exception:
                 pass
@@ -1044,8 +1050,30 @@ async def main(page: ft.Page):
                 await state["tg"].download_media(m, file=p)
                 if os.path.exists(p): add_tr("rx", os.path.getsize(p))
             open_img_viewer(p)
+        elif m.video_note:
+            p = os.path.join(CACHE_DIR, f"m_{state['cid']}_{m.id}.mp4")
+            try:
+                if not os.path.exists(p) or os.path.getsize(p) == 0:
+                    toast("⏳ Загружаю видеосообщение...", ACCENT_SOFT)
+                    await state["tg"].download_media(m, file=p)
+                    if os.path.exists(p): add_tr("rx", os.path.getsize(p))
+                if os.path.exists(p) and os.path.getsize(p) > 0:
+                    # Flet versions with a native video control can play it in-app.
+                    video_cls = getattr(ft, "Video", None)
+                    if video_cls is not None:
+                        video = video_cls(src=p, autoplay=True, show_controls=True, expand=True)
+                        viewer_img_slot.content = video
+                        viewer_overlay.visible = True
+                        upd()
+                    else:
+                        page.launch_url("file://" + os.path.abspath(p))
+                        toast("Открываю видеосообщение", ACCENT_SOFT)
+                else:
+                    toast("Не удалось загрузить видеосообщение", "#FF453A")
+            except Exception as ex:
+                toast(f"Видео: {ex}", "#FF453A")
         else:
-            toast("Для ГС и кружков нажми Aa для расшифровки", TEXT_SUB)
+            toast("Для голосовых сообщений нажми Aa для расшифровки", TEXT_SUB)
 
     async def fwd_label(m):
         if not m.fwd_from: return None
@@ -1108,11 +1136,19 @@ async def main(page: ft.Page):
         if m.video_note:
             dur = fmt_dur(getattr(m.file, "duration", 0))
             tp = os.path.join(CACHE_DIR, f"t_{cid}_{m.id}.jpg")
-            cs = ft.Container(width=190, height=190, border_radius=95, bgcolor=BG_SURFACE, alignment=ft.alignment.center, on_click=tog_menu, content=txt(f"🎥 {dur}", size=14))
+            cs = ft.Container(width=190, height=190, border_radius=95, bgcolor=BG_SURFACE, alignment=ft.alignment.center)
             if CLIP_AA is not None: cs.clip_behavior = CLIP_AA
+            play_video = lambda e, _m=m: asyncio.create_task(open_media_msg(_m))
+            def video_note_face(preview=None):
+                base = (img(preview, w=190, h=190, r=95, cover=True) if preview else txt(f"🎥 {dur}", size=14))
+                return ft.Stack(width=190, height=190, alignment=ft.alignment.center, controls=[
+                    ft.Container(width=190, height=190, border_radius=95, alignment=ft.alignment.center, on_click=tog_menu, content=base),
+                    ft.Container(width=48, height=48, border_radius=24, bgcolor="#80000000", alignment=ft.alignment.center, on_click=play_video, content=txt("▶", size=18)),
+                ])
             if os.path.exists(tp) and os.path.getsize(tp) > 0:
-                cs.content = ft.Stack(width=190, height=190, alignment=ft.alignment.center, controls=[img(tp, w=190, h=190, r=95, cover=True), ft.Container(width=42, height=42, border_radius=21, bgcolor="#80000000", alignment=ft.alignment.center, content=txt("▶", size=18))])
+                cs.content = video_note_face(tp)
             else:
+                cs.content = video_note_face()
                 pend.append((m, cs, "video_note"))
             ctr = db_get_tr(cid, m.id)
             trl = txt(f"📝 {ctr}" if ctr else "", size=12)
@@ -1617,6 +1653,7 @@ async def main(page: ft.Page):
 
     def render_dialogs(q=""):
         chats_col.controls.clear()
+        chats_col.controls.append(ft.Container(height=get_top_inset(page) + 92))
         state["av_slots"].clear()
         q = q.strip().lower()
         if q:
@@ -1626,7 +1663,10 @@ async def main(page: ft.Page):
             chats_col.controls.append(ft.Container(padding=pad(12, 10, 12, 10), border_radius=14, bgcolor=BG_SURFACE, on_click=lambda e: (state.__setitem__("showing_archive", False), render_dialogs(search_field.value or "")), content=txt(f"← Архив чатов ({len(src)})", size=14, color=ACCENT_SOFT, weight=ft.FontWeight.BOLD)))
         else:
             src = state["dialogs_main"]
-            names = ", ".join((d.name or "Чат") for d in state["dialogs_archived"][:3])
+            archive_preview = [d for d in state["dialogs_archived"] if getattr(d, "archived", False) or getattr(getattr(d, "dialog", None), "folder_id", None) == 1]
+            if not archive_preview:
+                archive_preview = state["dialogs_archived"]
+            names = ", ".join((d.name or "Чат") for d in archive_preview[:4])
             cnt = sum(1 for d in state["dialogs_archived"] if d.unread_count) or len(state["dialogs_archived"])
             archive_avatar = ft.Container(width=50, height=50, border_radius=14, bgcolor="#3478F6", alignment=ft.alignment.center, content=txt("📦", size=22))
             chats_col.controls.append(tg_chat_tile(
@@ -1671,8 +1711,11 @@ async def main(page: ft.Page):
         toast("⏳ Обновляю чаты...", ACCENT_SOFT)
         try:
             m_dlgs = list(await asyncio.wait_for(state["tg"].get_dialogs(limit=60, archived=False), timeout=25))
-            try: a_dlgs = list(await asyncio.wait_for(state["tg"].get_dialogs(limit=40, archived=True), timeout=20))
-            except Exception: a_dlgs = []
+            try:
+                archived_rows = list(await asyncio.wait_for(state["tg"].get_dialogs(limit=40, archived=True), timeout=20))
+                a_dlgs = [d for d in archived_rows if getattr(d, "archived", False) or getattr(d, "folder_id", None) == 1 or getattr(getattr(d, "dialog", None), "folder_id", None) == 1]
+            except Exception:
+                a_dlgs = []
             state["dialogs_main"], state["dialogs_archived"] = m_dlgs, a_dlgs
             state["archived_ids"] = {d.id for d in a_dlgs}
             state["channel_ids"] = {d.id for d in m_dlgs if getattr(d.entity, "broadcast", False)}
@@ -2078,6 +2121,23 @@ async def main(page: ft.Page):
             ios_settings_row("Изменить фотографию", ft.Icons.CAMERA_ALT, "#FF453A", on_click=lambda e: open_settings_subscreen("Изменить фотографию", ft.Icons.CAMERA_ALT, _load_my_profile)),
         ])
         own_profile = ios_settings_group([ios_settings_row("Мой профиль", ft.Icons.PERSON, "#007AFF", on_click=lambda e: asyncio.create_task(open_profile(ent_override=me, return_screen="settings")) if me else toast("Профиль ещё загружается"))])
+        async def _install_ota_update(update, overlay):
+            try:
+                from ota_updater import download_update, install_staged_update
+                toast("Загружаю обновление…", ACCENT_SOFT)
+                downloaded = await download_update(update)
+                if not downloaded.get("ok"):
+                    toast(downloaded.get("error", "Не удалось загрузить обновление"), "#FF453A")
+                    return
+                installed = install_staged_update()
+                if not installed.get("ok"):
+                    toast(installed.get("error", "Не удалось установить обновление"), "#FF453A")
+                    return
+                if overlay in page.overlay: page.overlay.remove(overlay)
+                toast("Обновление установлено. Перезапустите приложение.", "#34C759")
+            except Exception as ex:
+                toast(f"Установка OTA: {ex}", "#FF453A")
+
         async def _check_ota_updates():
             try:
                 from ota_updater import check_for_updates
@@ -2085,14 +2145,36 @@ async def main(page: ft.Page):
                 if not update.get("ok"):
                     toast(update.get("error", "Не удалось проверить обновления"), "#FF453A")
                 elif update.get("has_update"):
-                    toast("Доступно обновление TelePulse", "#34C759")
+                    remote = update.get("remote_version", "новая версия")
+                    toast(f"Доступна версия {remote}", "#34C759")
+                    overlay = ft.Container(
+                        expand=True, alignment=ft.alignment.center, bgcolor="#99000000",
+                        content=ft.Container(width=320, padding=18, border_radius=18, bgcolor=BG_SURFACE,
+                            content=ft.Column(tight=True, spacing=12, controls=[
+                                txt(f"Доступна версия {remote}", size=17, weight=ft.FontWeight.BOLD),
+                                txt(update.get("notes", "Обновление TelePulse"), size=13, color=TEXT_SUB),
+                                ft.Row(alignment=ft.MainAxisAlignment.END, controls=[
+                                    ft.TextButton("Позже", on_click=lambda ev: close_ota_notice()),
+                                    ft.TextButton("Установить", on_click=lambda ev: asyncio.create_task(_install_ota_update(update, overlay))),
+                                ]),
+                            ])),
+                    )
+                    def close_ota_notice():
+                        if overlay in page.overlay: page.overlay.remove(overlay)
+                        upd()
+                    page.overlay.append(overlay)
+                    upd()
                 else:
-                    toast("Установлена последняя версия TelePulse", "#34C759")
+                    toast(f"Установлена последняя версия ({update.get('local_version', '')})", "#34C759")
             except Exception as ex:
                 toast(f"Проверка OTA: {ex}", "#FF453A")
 
         def _start_ota_check(e=None):
-            page.run_task(_check_ota_updates)
+            toast("Проверяю обновления…", ACCENT_SOFT)
+            try:
+                page.run_task(_check_ota_updates)
+            except Exception:
+                asyncio.create_task(_check_ota_updates())
 
         custom = ios_settings_group([
             ios_settings_row("TelePulse AI и Стили", ft.Icons.AUTO_AWESOME, "#AF52DE", on_click=lambda e: open_screen("ai")),
@@ -2417,17 +2499,19 @@ async def main(page: ft.Page):
         )
 
     # --- Постоянные макеты экранов ---
-    chats_screen_view = ft.Column(expand=True, spacing=6, controls=[
-        ft.Container(padding=pad(16, get_top_inset(page), 16, 2), content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
-            glass_pill(txt("Изм.", size=13, color=TEXT_MAIN), padding=pad(14, 8, 14, 8), on_click=lambda e: asyncio.create_task(load_dialogs()), radius=22),
-            ft.Row(spacing=6, vertical_alignment=ft.CrossAxisAlignment.END, controls=[txt("Чаты", size=17, weight=ft.FontWeight.BOLD), txt("1.2.27", size=10, color="#6E6E73")]),
-            ft.Row(spacing=8, controls=[
-                glass_pill(txt("⌕", size=19, color=TEXT_MAIN), padding=pad(12, 6, 12, 6), on_click=lambda e: setattr(search_field, "focus", True), radius=22),
-                ft.Container(width=36, height=36, border_radius=18, bgcolor=ACCENT_SOFT, alignment=ft.alignment.center, on_click=lambda e: open_screen("ai"), content=txt("＋", size=20, color="#ffffff")),
-            ]),
+    chats_screen_view = ft.Stack(expand=True, controls=[
+        ft.Container(expand=True, content=chats_col),
+        ft.Container(left=0, right=0, top=0, bgcolor=None, content=ft.Column(spacing=6, controls=[
+            ft.Container(padding=pad(16, get_top_inset(page), 16, 2), content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
+                glass_pill(txt("Изм.", size=13, color=TEXT_MAIN), padding=pad(14, 8, 14, 8), on_click=lambda e: asyncio.create_task(load_dialogs()), radius=22),
+                ft.Row(spacing=6, vertical_alignment=ft.CrossAxisAlignment.END, controls=[txt("Чаты", size=17, weight=ft.FontWeight.BOLD), txt("1.2.28", size=10, color="#6E6E73")]),
+                ft.Row(spacing=8, controls=[
+                    glass_pill(txt("⌕", size=19, color=TEXT_MAIN), padding=pad(12, 6, 12, 6), on_click=lambda e: setattr(search_field, "focus", True), radius=22),
+                    ft.Container(width=36, height=36, border_radius=18, bgcolor=ACCENT_SOFT, alignment=ft.alignment.center, on_click=lambda e: open_screen("ai"), content=txt("＋", size=20, color="#ffffff")),
+                ]),
+            ])),
+            ft.Container(padding=pad(14, 0, 14, 4), content=search_field),
         ])),
-        ft.Container(padding=pad(14, 0, 14, 4), content=search_field),
-        chats_col,
     ])
 
     chat_screen_view = ft.Column(expand=True, spacing=0, controls=[
@@ -2571,6 +2655,24 @@ async def main(page: ft.Page):
                     await append_msg(event.message, True)
                     if not event.out:
                         asyncio.create_task(_mark_chat_read(event.chat_id, event.id, state.get("sel_dlg")))
+
+                # Keep cached dialog previews and ordering live while the chat list is open.
+                dialog_lists = (state.get("dialogs_main", []), state.get("dialogs_archived", []))
+                known_dialog = next((d for rows in dialog_lists for d in rows if d.id == event.chat_id), None)
+                if known_dialog is not None:
+                    known_dialog.message = event.message
+                    dialog_obj = getattr(known_dialog, "dialog", None)
+                    if dialog_obj is not None:
+                        try: dialog_obj.top_message = event.id
+                        except Exception: pass
+                        if not event.out and not (state.get("cid") == event.chat_id and state.get("screen") == "chat"):
+                            try: known_dialog.unread_count = int(getattr(known_dialog, "unread_count", 0) or 0) + 1
+                            except Exception: pass
+                    for rows in dialog_lists:
+                        rows.sort(key=lambda d: (not bool(getattr(d, "pinned", False)), -(getattr(getattr(d, "message", None), "date", None).timestamp() if getattr(getattr(d, "message", None), "date", None) else 0)))
+                    if state.get("screen") == "chats":
+                        try: render_dialogs(search_field.value or "")
+                        except Exception: upd()
                 is_arch_chat = event.chat_id in state.get("archived_ids", set())
                 chat = await event.get_chat()
                 ct = getattr(chat, "title", None) or getattr(chat, "first_name", None) or str(event.chat_id)
