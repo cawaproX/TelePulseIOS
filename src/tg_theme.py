@@ -45,22 +45,29 @@ def _border_all(*args):
 
 
 def glass_pill(content, padding=None, on_click=None, radius=30, expand=None, **kwargs):
-    n1, n2 = 1.0, 1.5
-    fresnel_r0 = ((n1 - n2) / (n1 + n2)) ** 2
     return ft.Container(
         content=content,
         padding=padding,
         on_click=on_click,
         expand=expand,
         gradient=ft.LinearGradient(
-            colors=["#453A3A3E", "#2818181B"],
+            colors=["#26FFFFFF", "#0F1C1C1E", "#1AFFFFFF"],
             begin=ft.alignment.top_left,
             end=ft.alignment.bottom_right,
         ),
-        border=ft.border.all(0.9, "#66FFFFFF"),
+        border=ft.border.all(0.8, "#6EFFFFFF"),
         border_radius=radius,
         **kwargs,
     )
+
+
+def get_top_inset(page):
+    ratio = float(page.height or 0) / max(float(page.width or 0), 1)
+    if ratio >= 2.12:
+        return 60
+    if ratio >= 1.95:
+        return 48
+    return 24
 
 
 def ios_settings_row(title, icon, icon_bg, value="", on_click=None):
