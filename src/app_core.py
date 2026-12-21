@@ -1124,7 +1124,7 @@ async def main(page: ft.Page):
             pass
 
         archive_status = archive_buffer.get_message_status(cid, m.id)
-        deleted_mark = ft.Container(visible=archive_status["deleted"] or m.id in state["deleted_ids"], content=ft.Icon(ft.Icons.DELETE_OUTLINE, size=12, color="#FF3B30"))
+        deleted_mark = ft.Container(visible=archive_status["deleted"], content=ft.Icon(ft.Icons.DELETE_OUTLINE, size=12, color="#FF3B30"))
         def show_old_text(e, _cid=cid, _mid=m.id):
             current = archive_buffer.get_message_status(_cid, _mid).get("edited")
             if current:
@@ -1335,7 +1335,10 @@ async def main(page: ft.Page):
             state["last_date"] = dl
             msgs_col.controls.insert(pos, ft.Row(alignment=ft.MainAxisAlignment.CENTER, controls=[ft.Container(padding=pad(10, 3, 10, 3), border_radius=10, bgcolor=BG_SURFACE, content=txt(dl, size=11, color=TEXT_SUB))]))
             pos += 1
-        row = await build_msg_row(m, state["chat"], cid, state["read_map"].get(cid, 0), {x.id: x for x in state["msgs"]}, pend)
+        try:
+            row = await build_msg_row(m, state["chat"], cid, state["read_map"].get(cid, 0), {x.id: x for x in state["msgs"]}, pend)
+        except Exception as e:
+            row = txt(str(e)[:160], size=12, color="#f87171")
         state["msg_rows"][m.id] = row
         msgs_col.controls.insert(pos, row)
         upd()
@@ -1488,12 +1491,12 @@ async def main(page: ft.Page):
         open_screen("chat")
 
         msgs_col.controls.clear()
-        msgs_col.controls.append(txt("⏳ Загружаю сообщения...", size=13, color=TEXT_SUB))
+        loading_msg = txt("⏳ Загружаю сообщения...", size=13, color=TEXT_SUB)
+        loading_indicator = ft.Container(content=loading_msg, top=get_top_inset(page))
+        msgs_col.controls.append(loading_indicator)
         upd()
         try:
             msgs = list(reversed(await asyncio.wait_for(state["tg"].get_messages(dialog.entity, limit=35), timeout=25)))
-            if state["chat_seq"] != seq: return
-            missing_archived = await sync_archive_chat(dialog.entity, dialog.id, state["ctitle"])
             if state["chat_seq"] != seq: return
             state["msgs"] = msgs
             rmax = state["read_map"].get(dialog.id, getattr(getattr(dialog, "dialog", None), "read_outbox_max_id", 0) or 0)
@@ -1547,7 +1550,10 @@ async def main(page: ft.Page):
                     if odl and odl != prev_dt:
                         prev_dt = odl
                         ins_widgets.append(ft.Row(alignment=ft.MainAxisAlignment.CENTER, controls=[ft.Container(padding=pad(10, 3, 10, 3), border_radius=10, bgcolor=BG_SURFACE, content=txt(odl, size=11, color=TEXT_SUB))]))
-                    orow = await build_msg_row(om, _ent, _cid, cur_rmax, full_mmap, sub_pend)
+                    try:
+                        orow = await build_msg_row(om, _ent, _cid, cur_rmax, full_mmap, sub_pend)
+                    except Exception as e:
+                        orow = txt(str(e)[:160], size=12, color="#f87171")
                     state["msg_rows"][om.id] = orow
                     ins_widgets.append(orow)
                 insert_at = 1 if (load_older_btn and msgs_col.controls and msgs_col.controls[0] is load_older_btn) else 0
@@ -1579,10 +1585,20 @@ async def main(page: ft.Page):
                 if dl and dl != state["last_date"]:
                     state["last_date"] = dl
                     msgs_col.controls.append(ft.Row(alignment=ft.MainAxisAlignment.CENTER, controls=[ft.Container(padding=pad(10, 3, 10, 3), border_radius=10, bgcolor=BG_SURFACE, content=txt(dl, size=11, color=TEXT_SUB))]))
-                row = await build_msg_row(m, dialog.entity, dialog.id, rmax, mmap, pend)
+                try:
+                    row = await build_msg_row(m, dialog.entity, dialog.id, rmax, mmap, pend)
+                except Exception as e:
+                    row = txt(str(e)[:160], size=12, color="#f87171")
                 state["rendered_ids"].add(m.id)
                 state["msg_rows"][m.id] = row
                 msgs_col.controls.append(row)
+            upd()
+            async def _sync_archive_after_render():
+                try:
+                    await asyncio.wait_for(sync_archive_chat(dialog.entity, dialog.id, state["ctitle"]), timeout=4.0)
+                except Exception:
+                    pass
+            asyncio.create_task(_sync_archive_after_render())
             deleted_rows = [r for r in archive_buffer.list_deleted_archive(500) if int(r.get("chat_id") or 0) == int(dialog.id)]
             known_deleted = set()
             for archived in deleted_rows:
@@ -1608,6 +1624,13 @@ async def main(page: ft.Page):
             msgs_col.controls.clear()
             msgs_col.controls.append(txt(f"❌ {ex}", color="#f87171"))
             upd()
+        finally:
+            try:
+                if loading_indicator in msgs_col.controls:
+                    msgs_col.controls.remove(loading_indicator)
+                page.update()
+            except Exception:
+                pass
 
     # --- Экран профиля ---
     prof_col = ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=12)
@@ -2663,7 +2686,7 @@ async def main(page: ft.Page):
         ft.Container(left=0, right=0, top=0, bgcolor=None, content=ft.Column(spacing=6, controls=[
             ft.Container(padding=pad(16, get_top_inset(page), 16, 2), content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
                 glass_pill(txt("Изм.", size=13, color=TEXT_MAIN), padding=pad(14, 8, 14, 8), on_click=lambda e: asyncio.create_task(load_dialogs()), radius=22),
-                ft.Row(spacing=6, vertical_alignment=ft.CrossAxisAlignment.END, controls=[txt("Чаты", size=17, weight=ft.FontWeight.BOLD), txt("1.2.29", size=10, color="#6E6E73")]),
+                ft.Row(spacing=6, vertical_alignment=ft.CrossAxisAlignment.END, controls=[txt("Чаты", size=17, weight=ft.FontWeight.BOLD), txt("1.2.31", size=10, color="#6E6E73")]),
                 ft.Row(spacing=8, controls=[
                     ft.Container(width=36, height=36, border_radius=18, bgcolor=ACCENT_SOFT, alignment=ft.alignment.center, on_click=lambda e: open_screen("ai"), content=txt("＋", size=20, color="#ffffff")),
                 ]),
