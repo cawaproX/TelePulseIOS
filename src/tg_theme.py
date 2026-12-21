@@ -45,17 +45,24 @@ def _border_all(*args):
 
 
 def glass_pill(content, padding=None, on_click=None, radius=30, expand=None, **kwargs):
+    border = kwargs.pop("border", ft.border.all(0.8, "#6EFFFFFF"))
+    bgcolor = kwargs.pop("bgcolor", None)
+    gradient = kwargs.pop(
+        "gradient",
+        ft.LinearGradient(
+            colors=["#26FFFFFF", "#0F1C1C1E", "#1AFFFFFF"],
+            begin=ft.alignment.top_left,
+            end=ft.alignment.bottom_right,
+        ),
+    )
     return ft.Container(
         content=content,
         padding=padding,
         on_click=on_click,
         expand=expand,
-        gradient=ft.LinearGradient(
-            colors=["#26FFFFFF", "#0F1C1C1E", "#1AFFFFFF"],
-            begin=ft.alignment.top_left,
-            end=ft.alignment.bottom_right,
-        ),
-        border=ft.border.all(0.8, "#6EFFFFFF"),
+        bgcolor=bgcolor,
+        gradient=gradient,
+        border=border,
         border_radius=radius,
         **kwargs,
     )
@@ -166,7 +173,7 @@ def tg_chat_tile(avatar, title, subtitle, time_str, unread=0, pinned=False, mute
             spacing=0,
         ),
         padding=_padding_only(left=12, top=7, right=12),
-        bgcolor="#121214" if pinned else "#000000",
+        bgcolor="#121214" if pinned else "#00000000",
         border=None,
         on_click=on_click,
     )
