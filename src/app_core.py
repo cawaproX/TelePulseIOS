@@ -58,6 +58,7 @@ import shutil
 import sqlite3
 import ssl
 import time
+import tempfile
 import traceback
 import urllib.error
 import urllib.request
@@ -70,6 +71,7 @@ from tg_theme import BG_OLED, MSG_IN_BG, glass_pill, get_top_inset, ios_settings
 from deepseek_client import (fetch_available_models, fetch_remote_balance_async, get_model_cost_hint, load_deepseek_config, save_deepseek_config, ask_deepseek)
 from telethon import TelegramClient, events
 from telethon.errors import SessionPasswordNeededError
+from archive_buffer import ArchiveBufferDB
 from telethon.tl.functions.account import GetWallPapersRequest
 from telethon.tl.functions.channels import GetFullChannelRequest
 from telethon.tl.functions.messages import (
@@ -173,7 +175,7 @@ def txt(val, size=13, color=TEXT_MAIN, weight=None, lines=None, sel=False):
 
 
 def chk_icon(is_read, on_accent=False, size=14):
-    col = "#ffffff" if (on_accent and is_read) else (ACCENT_SOFT if is_read else ("#fbcfe8" if on_accent else TEXT_SUB))
+    col = "#FF4D8D" if is_read else ("#fbcfe8" if on_accent else TEXT_SUB)
     if is_read and IC_DONE_ALL is not None:
         return ft.Icon(IC_DONE_ALL, size=size, color=col)
     if not is_read and IC_DONE is not None:
@@ -488,6 +490,8 @@ def ask_gemini_sync(api_key, prompt, media_path=None, mime_type=None, traffic_cb
 
 async def main(page: ft.Page):
     init_db()
+    archive_buffer = ArchiveBufferDB()
+    archive_buffer.purge_expired_buffer()
     cfg = load_cfg()
 
     saved_styles = cfg.get("styles")
@@ -506,7 +510,7 @@ async def main(page: ft.Page):
         "tg": None, "me": None, "phone_hash": None,
         "dialogs_main": [], "dialogs_archived": [], "dialogs": [], "showing_archive": False,
         "sel_dlg": None, "chat": None, "cid": None, "ctitle": "", "msgs": [],
-        "rendered_ids": set(), "msg_rows": {}, "chk_slots": {}, "rx_slots": {}, "tr_slots": {}, "last_date": None,
+        "rendered_ids": set(), "msg_rows": {}, "chk_slots": {}, "rx_slots": {}, "tr_slots": {}, "archive_status_slots": {}, "last_date": None,
         "read_map": {}, "drafts": {}, "av_slots": {}, "ent_names": {},
         "screen": "chats",  # chats | chat | profile | ai | archive | settings
         "news_filter": "Для Вас", "news_expanded": False,
@@ -514,6 +518,7 @@ async def main(page: ft.Page):
         "arch_subtab": "deleted",  # deleted | media
         "auto_save": bool(cfg.get("auto_save", True)),
         "arch_days": int(cfg.get("arch_days", 14)),
+        "deleted_ids": set(), "edited_old": {},
         "arch_mb": int(cfg.get("arch_mb", 500)),
         "rx": int(cfg.get("rx", 0)), "tx": int(cfg.get("tx", 0)),
         "wp_path": cfg.get("wp_path", ""), "chat_wps": {},
@@ -632,6 +637,7 @@ async def main(page: ft.Page):
     status_bar_txt = txt("Готово", size=11, color=TEXT_SUB, lines=1)
     root_slot = ft.Container(expand=True, bgcolor=BG_APP)
     search_field = ft.TextField(hint_text="🔍 Поиск", height=38, text_size=14, bgcolor="transparent", color=TEXT_MAIN, border_color="transparent", border_radius=19, content_padding=pad(16, 6, 16, 6))
+    search_pill = glass_pill(search_field, padding=pad(0, 0, 0, 0), radius=19, height=38, border=ft.border.all(0.8, "#55FFFFFF"))
     chats_col = ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=2)
     chats_col.controls.append(ft.Container(height=100))
 
@@ -1051,25 +1057,30 @@ async def main(page: ft.Page):
                 if os.path.exists(p): add_tr("rx", os.path.getsize(p))
             open_img_viewer(p)
         elif m.video_note:
-            p = os.path.join(CACHE_DIR, f"m_{state['cid']}_{m.id}.mp4")
+            p = os.path.join(tempfile.gettempdir(), f"telepulse_circle_{state['cid']}_{m.id}.mp4")
             try:
                 if not os.path.exists(p) or os.path.getsize(p) == 0:
                     toast("⏳ Загружаю видеосообщение...", ACCENT_SOFT)
                     await state["tg"].download_media(m, file=p)
                     if os.path.exists(p): add_tr("rx", os.path.getsize(p))
-                if os.path.exists(p) and os.path.getsize(p) > 0:
-                    # Flet versions with a native video control can play it in-app.
-                    video_cls = getattr(ft, "Video", None)
-                    if video_cls is not None:
+                if not os.path.exists(p) or os.path.getsize(p) == 0:
+                    toast("Не удалось загрузить видеосообщение", "#FF453A")
+                    return
+                video_cls = getattr(ft, "Video", None)
+                if video_cls is not None:
+                    try:
                         video = video_cls(src=p, autoplay=True, show_controls=True, expand=True)
                         viewer_img_slot.content = video
                         viewer_overlay.visible = True
                         upd()
-                    else:
-                        page.launch_url("file://" + os.path.abspath(p))
-                        toast("Открываю видеосообщение", ACCENT_SOFT)
-                else:
-                    toast("Не удалось загрузить видеосообщение", "#FF453A")
+                        return
+                    except Exception:
+                        pass
+                try:
+                    page.launch_url("file://" + os.path.abspath(p))
+                except Exception:
+                    page.launch_url(os.path.abspath(p))
+                toast("Открываю видеосообщение", ACCENT_SOFT)
             except Exception as ex:
                 toast(f"Видео: {ex}", "#FF453A")
         else:
@@ -1090,7 +1101,7 @@ async def main(page: ft.Page):
         is_read = bool(io and m.id <= rmax)
         ts = m.date.astimezone().strftime("%H:%M") if m.date else ""
         views = f"👁 {m.views} " if getattr(m, "views", None) else ""
-        sub_c = "#fbcfe8" if io else TEXT_SUB
+        sub_c = "#FF4D8D" if io else TEXT_SUB
 
         rx_r = build_rx_row(m, io)
         rx_slot = ft.Container(content=rx_r, visible=rx_r is not None)
@@ -1112,10 +1123,19 @@ async def main(page: ft.Page):
         except Exception:
             pass
 
+        archive_status = archive_buffer.get_message_status(cid, m.id)
+        deleted_mark = ft.Container(visible=archive_status["deleted"] or m.id in state["deleted_ids"], content=ft.Icon(ft.Icons.DELETE_OUTLINE, size=12, color="#FF3B30"))
+        def show_old_text(e, _cid=cid, _mid=m.id):
+            current = archive_buffer.get_message_status(_cid, _mid).get("edited")
+            if current:
+                toast(f"Было: {current[0] or '[пусто]'}", TEXT_SUB)
+        edit_mark = ft.Container(visible=bool(archive_status["edited"]), on_click=show_old_text, content=txt("изм.", size=9, color=ACCENT_SOFT))
+        state["archive_status_slots"][m.id] = (deleted_mark, edit_mark)
+
         def meta_row(pref, on_acc):
-            items = [txt(pref, size=10, color=sub_c if on_acc else TEXT_SUB)]
+            items = [txt(pref, size=10, color=sub_c if on_acc else TEXT_SUB), deleted_mark, edit_mark]
             if io:
-                check = ft.Icon(IC_DONE_ALL if is_read and IC_DONE_ALL is not None else (IC_DONE if IC_DONE is not None else None), size=13, color=ACCENT_SOFT if is_read else "#fbcfe8") if (IC_DONE is not None or IC_DONE_ALL is not None) else txt("✓✓" if is_read else "✓", size=11, color=ACCENT_SOFT if is_read else "#fbcfe8", weight=ft.FontWeight.BOLD)
+                check = ft.Icon(IC_DONE_ALL if is_read and IC_DONE_ALL is not None else (IC_DONE if IC_DONE is not None else None), size=13, color="#FF4D8D" if is_read else "#fbcfe8") if (IC_DONE is not None or IC_DONE_ALL is not None) else txt("✓✓" if is_read else "✓", size=11, color="#FF4D8D" if is_read else "#fbcfe8", weight=ft.FontWeight.BOLD)
                 cs = ft.Container(content=check)
                 state["chk_slots"][m.id] = (cs, on_acc)
                 items.append(cs)
@@ -1128,7 +1148,7 @@ async def main(page: ft.Page):
             if not (os.path.exists(cp) and os.path.getsize(cp) > 0): pend.append((m, st_slot, "sticker"))
             return ft.Row(alignment=ft.MainAxisAlignment.END if io else ft.MainAxisAlignment.START, controls=[
                 ft.Column(spacing=4, horizontal_alignment=ft.CrossAxisAlignment.END if io else ft.CrossAxisAlignment.START, controls=[
-                    st_slot, ft.Container(padding=pad(7, 2, 7, 2), border_radius=9, bgcolor=BG_SURFACE, on_click=tog_menu, content=meta_row(f"{views}{ts}", False)), fbadge, rx_slot, menu
+                    st_slot, ft.Container(padding=pad(7, 2, 7, 2), border_radius=9, bgcolor=BG_SURFACE, on_click=tog_menu, content=meta_row(f"{views}{ts}", io)), fbadge, rx_slot, menu
                 ])
             ])
 
@@ -1159,7 +1179,7 @@ async def main(page: ft.Page):
                     cs,
                     ft.Row(tight=True, spacing=6, controls=[
                         ft.Container(padding=pad(8, 3, 8, 3), border_radius=10, bgcolor="#4a1936", on_click=lambda e: asyncio.create_task(transcribe_ui(cid, m, trb, trl, "video_note")), content=txt("Aa Расшифр.", size=10, color=ACCENT_SOFT, weight=ft.FontWeight.BOLD)),
-                        ft.Container(padding=pad(8, 3, 8, 3), border_radius=10, bgcolor=BG_SURFACE, on_click=tog_menu, content=meta_row(f"{dur} • {ts}", False)),
+                        ft.Container(padding=pad(8, 3, 8, 3), border_radius=10, bgcolor=BG_SURFACE, on_click=tog_menu, content=meta_row(f"{dur} • {ts}", io)),
                     ]),
                     trb, fbadge, rx_slot, menu,
                 ])
@@ -1219,8 +1239,92 @@ async def main(page: ft.Page):
             ft.Column(spacing=3, tight=True, horizontal_alignment=ft.CrossAxisAlignment.END if io else ft.CrossAxisAlignment.START, controls=[bub, fbadge, rx_slot, menu])
         ])
 
+    def archive_ttl_minutes():
+        days = int(state.get("arch_days", 14))
+        return 60 * 24 * (days if days > 0 else 36500)
+
+    async def save_archive_message(m, chat_id=None, chat_title=None, download_media=False):
+        try:
+            cid = int(chat_id or getattr(m, "chat_id", 0) or state.get("cid") or 0)
+            if not cid:
+                return
+            title = chat_title or (state.get("ctitle") if state.get("cid") == cid else "") or str(cid)
+            try:
+                chat_ent = await state["tg"].get_entity(cid)
+                title = getattr(chat_ent, "title", None) or getattr(chat_ent, "first_name", None) or title
+            except Exception:
+                chat_ent = None
+            sender = "Я" if getattr(m, "out", False) else "Собеседник"
+            sender_id = getattr(m, "sender_id", None)
+            try:
+                sender_ent = await state["tg"].get_entity(sender_id) if sender_id else None
+                sender = " ".join(filter(None, [getattr(sender_ent, "first_name", None), getattr(sender_ent, "last_name", None)])) or getattr(sender_ent, "title", None) or sender
+            except Exception:
+                pass
+            text = (getattr(m, "message", None) or getattr(m, "raw_text", None) or "").strip()
+            media_type = "photo" if getattr(m, "photo", None) else ("video" if getattr(m, "video", None) or getattr(m, "video_note", None) else ("voice" if getattr(m, "voice", None) else ("sticker" if getattr(m, "sticker", None) else ("document" if getattr(m, "media", None) else ""))))
+            old = archive_buffer.get_message_status(cid, int(m.id))
+            existing = None
+            try:
+                with archive_buffer._conn() as con:
+                    existing = con.execute("SELECT media_path, text FROM buffer_messages WHERE chat_id=? AND msg_id=?", (cid, int(m.id))).fetchone()
+            except Exception:
+                pass
+            media_path = (existing[0] if existing else "") or ""
+            if existing and text != (existing[1] or ""):
+                archive_buffer.mark_edited(cid, int(m.id), text, archive_ttl_minutes())
+            if download_media and getattr(m, "media", None) and not media_path:
+                try:
+                    size = int(getattr(getattr(m, "file", None), "size", 0) or 0)
+                    if size <= MAX_ARCHIVE_FILE_BYTES:
+                        downloaded = await state["tg"].download_media(m, file=CACHE_DIR)
+                        if downloaded:
+                            media_path = archive_buffer.store_media(downloaded, cid, int(m.id))
+                            if media_path:
+                                add_tr("rx", os.path.getsize(media_path))
+                except Exception:
+                    pass
+            created = m.date.timestamp() if getattr(m, "date", None) else time.time()
+            archive_buffer.push_to_buffer(cid, title, int(m.id), sender_id, sender, text, media_path,
+                                          media_type, archive_ttl_minutes(), created_at=created)
+        except Exception:
+            pass
+
+    async def sync_archive_all():
+        for chat_id in archive_buffer.get_buffered_chat_ids():
+            try:
+                entity = await state["tg"].get_entity(int(chat_id))
+                title = getattr(entity, "title", None) or getattr(entity, "first_name", None) or str(chat_id)
+                await sync_archive_chat(entity, int(chat_id), title)
+            except Exception:
+                continue
+
+    async def sync_archive_chat(chat_ent, chat_id, chat_title):
+        try:
+            # Backfill recent server history so messages are protected even if the app was closed.
+            cutoff = time.time() - archive_ttl_minutes() * 60
+            async for historical in state["tg"].iter_messages(chat_ent, limit=1200):
+                if historical.date and historical.date.timestamp() < cutoff:
+                    break
+                await save_archive_message(historical, chat_id, chat_title)
+            buffered = archive_buffer.get_buffered_messages(chat_id)
+            ids = [int(mid) for mid, _ in buffered]
+            server_ids = set()
+            for start in range(0, len(ids), 100):
+                batch = ids[start:start + 100]
+                if not batch:
+                    continue
+                found = await state["tg"].get_messages(chat_ent, ids=batch)
+                server_ids.update(int(x.id) for x in (found or []) if x)
+            missing = archive_buffer.mark_missing_deleted(chat_id, server_ids, archive_ttl_minutes())
+            state["deleted_ids"].update(int(r["msg_id"]) for r in missing)
+            return missing
+        except Exception:
+            return []
+
     async def append_msg(m, scroll=False):
         if not state["chat"] or m.id in state["rendered_ids"]: return
+        await save_archive_message(m, state.get("cid"), state.get("ctitle"), download_media=True)
         state["rendered_ids"].add(m.id)
         state["msgs"].append(m)
         cid = state["cid"]
@@ -1326,9 +1430,6 @@ async def main(page: ft.Page):
             tg_c = state.get("tg")
             if tg_c is None:
                 return
-            from deepseek_client import load_deepseek_config as _ldc
-            if not bool(_ldc().get("read_receipts", True)):
-                return
             mid = int(max_id or 0)
             if mid <= 0 and dlg is not None:
                 mid = int(
@@ -1360,25 +1461,19 @@ async def main(page: ft.Page):
         state["chat_seq"] += 1
         seq = state["chat_seq"]
         state["sel_dlg"], state["chat"], state["cid"], state["ctitle"] = dialog, dialog.entity, dialog.id, dialog.name or "Чат"
+        dialog.unread_count = 0
+        if getattr(dialog, "dialog", None) is not None:
+            try: dialog.dialog.unread_count = 0
+            except Exception: pass
+        try: render_dialogs(search_field.value or "")
+        except Exception: pass
         try:
             tg_c = state.get("tg")
-            if tg_c is not None and not getattr(tg_c, "_tp_read_ack_hooked", False):
-                _orig_ack = tg_c.send_read_acknowledge
-                async def _guarded_ack(*a, **kw):
-                    try:
-                        from deepseek_client import load_deepseek_config as _ldc
-                        if not bool(_ldc().get("read_receipts", True)):
-                            return None
-                    except Exception:
-                        pass
-                    return await _orig_ack(*a, **kw)
-                tg_c.send_read_acknowledge = _guarded_ack
-                tg_c._tp_read_ack_hooked = True
             if tg_c is not None:
                 asyncio.create_task(_mark_chat_read(dialog.entity, 0, dialog))
         except Exception as ex:
-            toast(f"⚠️ Хук прочтения: {ex}", "#fbbf24")
-        for k in ("rendered_ids", "msg_rows", "chk_slots", "rx_slots", "tr_slots"): state[k].clear()
+            toast(f"⚠️ Прочтение: {ex}", "#fbbf24")
+        for k in ("rendered_ids", "msg_rows", "chk_slots", "rx_slots", "tr_slots", "archive_status_slots"): state[k].clear()
         state["last_date"] = None
         state["reply_to"] = None
         refresh_attach_preview()
@@ -1397,6 +1492,8 @@ async def main(page: ft.Page):
         upd()
         try:
             msgs = list(reversed(await asyncio.wait_for(state["tg"].get_messages(dialog.entity, limit=35), timeout=25)))
+            if state["chat_seq"] != seq: return
+            missing_archived = await sync_archive_chat(dialog.entity, dialog.id, state["ctitle"])
             if state["chat_seq"] != seq: return
             state["msgs"] = msgs
             rmax = state["read_map"].get(dialog.id, getattr(getattr(dialog, "dialog", None), "read_outbox_max_id", 0) or 0)
@@ -1486,6 +1583,23 @@ async def main(page: ft.Page):
                 state["rendered_ids"].add(m.id)
                 state["msg_rows"][m.id] = row
                 msgs_col.controls.append(row)
+            deleted_rows = [r for r in archive_buffer.list_deleted_archive(500) if int(r.get("chat_id") or 0) == int(dialog.id)]
+            known_deleted = set()
+            for archived in deleted_rows:
+                mid = int(archived["msg_id"])
+                if mid in known_deleted or mid in state["rendered_ids"]:
+                    continue
+                known_deleted.add(mid)
+                stamp = datetime.fromtimestamp(archived.get("original_at") or time.time()).astimezone().strftime("%H:%M")
+                content = [txt(f"{archived.get('sender_name') or 'Собеседник'} • удалено", size=10, color="#FF3B30", weight=ft.FontWeight.BOLD), txt(archived.get("text") or "[Медиа]", size=13, color=TEXT_SUB, sel=True)]
+                media = archived.get("media_path")
+                if media and os.path.exists(media):
+                    if media.lower().endswith((".jpg", ".jpeg", ".png", ".webp")):
+                        content.insert(1, ft.Container(on_click=lambda e, p=media: open_img_viewer(p), content=img(media, w=210, r=10)))
+                    else:
+                        content.insert(1, txt(f"📎 {os.path.basename(media)}", size=11, color=TEXT_SUB))
+                content.append(ft.Row(spacing=4, tight=True, controls=[ft.Icon(ft.Icons.DELETE_OUTLINE, size=12, color="#FF3B30"), txt(stamp, size=10, color=TEXT_SUB)]))
+                msgs_col.controls.append(ft.Row(alignment=ft.MainAxisAlignment.START, controls=[ft.Container(width=270, padding=pad(10, 7, 10, 7), border_radius=16, bgcolor=BG_BUBBLE_IN, opacity=0.8, content=ft.Column(spacing=4, tight=True, controls=content))]))
             msgs_col.controls.append(bottom_anchor)
             upd()
             await scroll_bottom()
@@ -1653,7 +1767,8 @@ async def main(page: ft.Page):
 
     def render_dialogs(q=""):
         chats_col.controls.clear()
-        chats_col.controls.append(ft.Container(height=get_top_inset(page) + 92))
+        chats_col.controls.append(ft.Container(height=get_top_inset(page) + 48))
+        chats_col.controls.append(ft.Container(padding=pad(14, 2, 14, 8), content=search_pill))
         state["av_slots"].clear()
         q = q.strip().lower()
         if q:
@@ -1667,10 +1782,19 @@ async def main(page: ft.Page):
             if not archive_preview:
                 archive_preview = state["dialogs_archived"]
             names = ", ".join((d.name or "Чат") for d in archive_preview[:4])
-            cnt = sum(1 for d in state["dialogs_archived"] if d.unread_count) or len(state["dialogs_archived"])
+            def archive_notifications_available(dialog):
+                settings = getattr(dialog, "notify_settings", None) or getattr(getattr(dialog, "dialog", None), "notify_settings", None)
+                mute_until = getattr(settings, "mute_until", None)
+                if mute_until in (None, 0):
+                    return True
+                try:
+                    return mute_until <= datetime.now(mute_until.tzinfo) if getattr(mute_until, "tzinfo", None) else mute_until <= datetime.now()
+                except Exception:
+                    return True
+            cnt = sum(1 for d in state["dialogs_archived"] if archive_notifications_available(d))
             archive_avatar = ft.Container(width=50, height=50, border_radius=14, bgcolor="#3478F6", alignment=ft.alignment.center, content=txt("📦", size=22))
             chats_col.controls.append(tg_chat_tile(
-                archive_avatar, "Архив чатов", names or "Сохранённые чаты", "", unread=cnt,
+                archive_avatar, "Архив чатов", names or "Сохранённые чаты", "", unread=cnt, muted=True,
                 on_click=lambda e: (state.__setitem__("showing_archive", True), render_dialogs("")),
             ))
 
@@ -1917,38 +2041,44 @@ async def main(page: ft.Page):
             ft.Container(expand=True, padding=pad(14, 0, 14, 6), content=body),
         ])
 
-    # --- Экран Архив и Удалённые (работает пока приложение открыто на iPhone) ---
-    def build_archive_screen():
-        def s_pill(k, lbl):
-            return ft.Container(expand=True, padding=pad(8, 8, 8, 8), border_radius=12, bgcolor=ACCENT if state["arch_subtab"] == k else BG_SURFACE, alignment=ft.alignment.center, on_click=lambda e: (state.__setitem__("arch_subtab", k), open_screen("archive")), content=txt(lbl, size=12, weight=ft.FontWeight.BOLD))
-
+    # --- Архив перехваченных удалённых и изменённых сообщений ---
+    def build_message_archive_screen():
+        tab = state.get("msg_archive_tab", "deleted")
+        rows = archive_buffer.list_deleted_archive(250) if tab == "deleted" else archive_buffer.list_edited_archive(250)
         cards = []
-        if state["arch_subtab"] in ("deleted", "channels"):
-            raw_rows = db_get_deleted()
-            a_t = state.get("archived_titles", set())
-            c_t = state.get("channel_titles", set())
-            rows = [r for r in raw_rows if r[0] not in a_t and ((r[0] in c_t) == (state["arch_subtab"] == "channels"))]
-            if not rows:
-                empty_m = "Удалённых постов из ТГК пока нет." if state["arch_subtab"] == "channels" else "Удалённых сообщений в чатах пока нет."
-                cards.append(txt(empty_m, size=12, color=TEXT_SUB))
-            for ct, snd, tx, da, mp in rows:
-                ci = [txt(f"🗑 {ct} • {snd} ({da})", size=11, color="#f87171", weight=ft.FontWeight.BOLD), txt(tx or "[Медиа]", size=13, sel=True)]
-                if mp and os.path.exists(mp) and mp.lower().endswith((".jpg", ".jpeg", ".png", ".webp")):
-                    ci.append(ft.Container(on_click=lambda e, p=mp: open_img_viewer(p), content=img(mp, w=240, r=10)))
-                cards.append(ft.Container(padding=11, border_radius=12, bgcolor=BG_SURFACE, content=ft.Column(spacing=5, controls=ci)))
-        else:
-            rows = db_get_media()
-            if not rows: cards.append(txt("Сохранённых медиа пока нет.", size=12, color=TEXT_SUB))
-            for ct, fp, sa in rows:
-                if not fp or not os.path.exists(fp): continue
-                ci = [txt(f"📁 {ct} • {sa}", size=11, color=ACCENT_SOFT), txt(os.path.basename(fp), size=12, lines=1)]
-                if fp.lower().endswith((".jpg", ".jpeg", ".png", ".webp")):
-                    ci.append(ft.Container(on_click=lambda e, p=fp: open_img_viewer(p), content=img(fp, w=240, r=10)))
-                cards.append(ft.Container(padding=10, border_radius=12, bgcolor=BG_SURFACE, content=ft.Column(spacing=4, controls=ci)))
+        if not rows:
+            cards.append(txt("Здесь пока пусто.", size=13, color=TEXT_SUB))
+        for item in rows:
+            title = item.get("chat_title") or str(item.get("chat_id", "Чат"))
+            author = item.get("sender_name") or "Собеседник"
+            original = item.get("original_at") or item.get("edited_at") or item.get("deleted_at") or time.time()
+            stamp = datetime.fromtimestamp(original).astimezone().strftime("%d.%m.%Y %H:%M")
+            heading = txt(f"{title} • {author} • {stamp}", size=11, color=ACCENT_SOFT if tab == "edited" else "#FF3B30", weight=ft.FontWeight.BOLD)
+            content = [heading]
+            if tab == "edited":
+                content.extend([txt("Было", size=10, color=TEXT_SUB), txt(item.get("old_text") or "[пусто]", size=13, sel=True), txt("Стало", size=10, color=TEXT_SUB), txt(item.get("new_text") or "[пусто]", size=13, sel=True)])
+            else:
+                content.append(txt(item.get("text") or "[Медиа]", size=13, sel=True))
+            media = item.get("media_path")
+            if media and os.path.exists(media):
+                if media.lower().endswith((".jpg", ".jpeg", ".png", ".webp")):
+                    content.append(ft.Container(on_click=lambda e, p=media: open_img_viewer(p), content=img(media, w=245, r=10)))
+                else:
+                    content.append(txt(f"📎 {os.path.basename(media)}", size=11, color=TEXT_SUB))
+            cards.append(ft.Container(padding=12, border_radius=14, bgcolor=BG_SURFACE, content=ft.Column(spacing=5, controls=content)))
 
+        def tab_pill(key, label):
+            active = key == tab
+            return ft.Container(expand=True, padding=pad(10, 8, 10, 8), border_radius=12, bgcolor=ACCENT if active else BG_SURFACE, alignment=ft.alignment.center, on_click=lambda e, k=key: (state.__setitem__("msg_archive_tab", k), open_screen("msg_archive")), content=txt(label, size=13, weight=ft.FontWeight.BOLD))
+
+        back_to = state.get("archive_return_screen", "tp_settings")
         return ft.Column(expand=True, spacing=10, controls=[
-            ft.Container(padding=pad(14, 10, 14, 4), content=txt("🛡 Архив (пока открыт)", size=20, weight=ft.FontWeight.BOLD)),
-            ft.Container(padding=pad(14, 0, 14, 0), content=ft.Row(spacing=8, controls=[s_pill("deleted", "💬 Чаты"), s_pill("channels", "📢 Посты ТГК"), s_pill("media", "🖼 Медиа")])),
+            ft.Container(height=get_top_inset(page) + 4),
+            ft.Container(padding=pad(14, 0, 14, 2), content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
+                glass_pill(ft.Row(spacing=5, controls=[ft.Icon(ft.Icons.ARROW_BACK, size=16), txt("Назад", size=13)]), padding=pad(10, 5, 12, 5), on_click=lambda e: open_screen(back_to), radius=20),
+                txt("Архив сообщений", size=17, weight=ft.FontWeight.BOLD), ft.Container(width=64),
+            ])),
+            ft.Container(padding=pad(14, 0, 14, 0), content=ft.Row(spacing=8, controls=[tab_pill("deleted", "Удалено"), tab_pill("edited", "Изменено")])),
             ft.Container(expand=True, padding=pad(14, 0, 14, 6), content=ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=8, controls=cards)),
         ])
 
@@ -2121,60 +2251,89 @@ async def main(page: ft.Page):
             ios_settings_row("Изменить фотографию", ft.Icons.CAMERA_ALT, "#FF453A", on_click=lambda e: open_settings_subscreen("Изменить фотографию", ft.Icons.CAMERA_ALT, _load_my_profile)),
         ])
         own_profile = ios_settings_group([ios_settings_row("Мой профиль", ft.Icons.PERSON, "#007AFF", on_click=lambda e: asyncio.create_task(open_profile(ent_override=me, return_screen="settings")) if me else toast("Профиль ещё загружается"))])
-        async def _install_ota_update(update, overlay):
+        def _close_ota_dialog(dialog):
+            try:
+                if callable(getattr(page, "close", None)):
+                    page.close(dialog)
+                else:
+                    dialog.open = False
+                    upd()
+            except Exception:
+                dialog.open = False
+                upd()
+
+        async def _install_ota_update(update, dialog):
             try:
                 from ota_updater import download_update, install_staged_update
-                toast("Загружаю обновление…", ACCENT_SOFT)
+                dialog.content = txt("Загружаю и устанавливаю обновление…", size=14, color=TEXT_SUB)
+                dialog.actions = []
+                upd()
                 downloaded = await download_update(update)
                 if not downloaded.get("ok"):
-                    toast(downloaded.get("error", "Не удалось загрузить обновление"), "#FF453A")
+                    dialog.content = txt(downloaded.get("error", "Не удалось загрузить обновление"), size=14, color="#FF453A")
+                    dialog.actions = [ft.TextButton("Закрыть", on_click=lambda ev: _close_ota_dialog(dialog))]
+                    upd()
                     return
                 installed = install_staged_update()
                 if not installed.get("ok"):
-                    toast(installed.get("error", "Не удалось установить обновление"), "#FF453A")
+                    dialog.content = txt(installed.get("error", "Не удалось установить обновление"), size=14, color="#FF453A")
+                    dialog.actions = [ft.TextButton("Закрыть", on_click=lambda ev: _close_ota_dialog(dialog))]
+                    upd()
                     return
-                if overlay in page.overlay: page.overlay.remove(overlay)
-                toast("Обновление установлено. Перезапустите приложение.", "#34C759")
+                dialog.content = txt("Обновление установлено. Перезапустите приложение.", size=14, color="#34C759")
+                dialog.actions = [ft.TextButton("Готово", on_click=lambda ev: _close_ota_dialog(dialog))]
+                upd()
             except Exception as ex:
-                toast(f"Установка OTA: {ex}", "#FF453A")
+                dialog.content = txt(f"Установка OTA: {ex}", size=14, color="#FF453A")
+                dialog.actions = [ft.TextButton("Закрыть", on_click=lambda ev: _close_ota_dialog(dialog))]
+                upd()
 
-        async def _check_ota_updates():
+        async def _check_ota_updates(dialog):
             try:
                 from ota_updater import check_for_updates
                 update = await check_for_updates()
                 if not update.get("ok"):
-                    toast(update.get("error", "Не удалось проверить обновления"), "#FF453A")
+                    dialog.content = txt(update.get("error", "Не удалось проверить обновления"), size=14, color="#FF453A")
+                    dialog.actions = [ft.TextButton("Закрыть", on_click=lambda ev: _close_ota_dialog(dialog))]
                 elif update.get("has_update"):
                     remote = update.get("remote_version", "новая версия")
-                    toast(f"Доступна версия {remote}", "#34C759")
-                    overlay = ft.Container(
-                        expand=True, alignment=ft.alignment.center, bgcolor="#99000000",
-                        content=ft.Container(width=320, padding=18, border_radius=18, bgcolor=BG_SURFACE,
-                            content=ft.Column(tight=True, spacing=12, controls=[
-                                txt(f"Доступна версия {remote}", size=17, weight=ft.FontWeight.BOLD),
-                                txt(update.get("notes", "Обновление TelePulse"), size=13, color=TEXT_SUB),
-                                ft.Row(alignment=ft.MainAxisAlignment.END, controls=[
-                                    ft.TextButton("Позже", on_click=lambda ev: close_ota_notice()),
-                                    ft.TextButton("Установить", on_click=lambda ev: asyncio.create_task(_install_ota_update(update, overlay))),
-                                ]),
-                            ])),
-                    )
-                    def close_ota_notice():
-                        if overlay in page.overlay: page.overlay.remove(overlay)
-                        upd()
-                    page.overlay.append(overlay)
-                    upd()
+                    dialog.title = txt(f"Доступна версия {remote}", size=17, weight=ft.FontWeight.BOLD)
+                    dialog.content = txt(update.get("notes", "Обновление TelePulse"), size=13, color=TEXT_SUB)
+                    dialog.actions = [
+                        ft.TextButton("Позже", on_click=lambda ev: _close_ota_dialog(dialog)),
+                        ft.TextButton("Загрузить и установить", on_click=lambda ev: asyncio.create_task(_install_ota_update(update, dialog))),
+                    ]
                 else:
-                    toast(f"Установлена последняя версия ({update.get('local_version', '')})", "#34C759")
+                    dialog.content = txt("Установлена последняя версия", size=14, color="#34C759")
+                    dialog.actions = [ft.TextButton("Готово", on_click=lambda ev: _close_ota_dialog(dialog))]
+                upd()
             except Exception as ex:
-                toast(f"Проверка OTA: {ex}", "#FF453A")
+                dialog.content = txt(f"Ошибка проверки OTA: {ex}", size=14, color="#FF453A")
+                dialog.actions = [ft.TextButton("Закрыть", on_click=lambda ev: _close_ota_dialog(dialog))]
+                upd()
 
         def _start_ota_check(e=None):
-            toast("Проверяю обновления…", ACCENT_SOFT)
+            dialog = ft.AlertDialog(
+                modal=True,
+                title=txt("Обновления TelePulse", size=17, weight=ft.FontWeight.BOLD),
+                content=ft.Row(spacing=10, controls=[ft.ProgressRing(width=18, height=18), txt("Проверяю обновления...", size=14)]),
+                actions=[],
+            )
             try:
-                page.run_task(_check_ota_updates)
+                if callable(getattr(page, "open", None)):
+                    page.open(dialog)
+                else:
+                    page.dialog = dialog
+                    dialog.open = True
+                    upd()
             except Exception:
-                asyncio.create_task(_check_ota_updates())
+                page.dialog = dialog
+                dialog.open = True
+                upd()
+            try:
+                page.run_task(_check_ota_updates, dialog)
+            except Exception:
+                asyncio.create_task(_check_ota_updates(dialog))
 
         custom = ios_settings_group([
             ios_settings_row("TelePulse AI и Стили", ft.Icons.AUTO_AWESOME, "#AF52DE", on_click=lambda e: open_screen("ai")),
@@ -2191,7 +2350,7 @@ async def main(page: ft.Page):
             body = ft.Column(expand=True, spacing=10, controls=[txt("Загрузка данных…" if loader else "Настройки этого раздела доступны в Telegram.", size=13, color=TEXT_SUB)])
             back = glass_pill(ft.Row(spacing=5, controls=[ft.Icon(ft.Icons.ARROW_BACK, size=17), txt("Назад", size=14)]), padding=pad(10, 6, 12, 6), on_click=lambda e: open_screen("settings"), radius=22)
             view = ft.Column(expand=True, spacing=0, controls=[ft.Container(padding=pad(14, get_top_inset(page), 14, 12), content=ft.Row(spacing=12, controls=[back, ft.Icon(icon, size=20, color=ACCENT_SOFT), txt(title, size=17, weight=ft.FontWeight.BOLD)])), ft.Container(expand=True, padding=pad(16, 8, 16, 100), content=body)])
-            root_slot.content = ft.Stack(expand=True, controls=[ft.Container(expand=True, content=view), ft.Container(left=14, right=14, bottom=18, height=68, content=build_bottom_nav())])
+            root_slot.content = ft.Stack(expand=True, controls=[ft.Container(expand=True, content=view)])
             upd()
             if loader:
                 async def load_data():
@@ -2355,9 +2514,9 @@ async def main(page: ft.Page):
             ft.Container(padding=pad(16, 18, 16, 6), content=txt("ПАМЯТЬ, ТРАФИК И АРХИВ", size=12, color=TEXT_SUB)),
             ft.Container(padding=pad(16, 0, 16, 0), content=ft.Column(spacing=5, controls=[ios_settings_group([
                 ios_settings_row("Входящий / исходящий трафик", ft.Icons.SWAP_VERT, "#34C759", value=f"↓ {fmt_size(state['rx'])}  ↑ {fmt_size(state['tx'])}"),
-                ios_settings_row("Размер архива", ft.Icons.ARCHIVE, "#FF9500", value=fmt_size(arch_b)),
+                ios_settings_row("Размер архива", ft.Icons.ARCHIVE, "#FF9500", value=fmt_size(arch_b), on_click=lambda e: (state.__setitem__("archive_return_screen", "tp_settings"), open_screen("msg_archive"))),
                 ios_settings_row("Размер кэша", ft.Icons.CACHED, "#007AFF", value=fmt_size(cache_b)),
-            ]), ft.Container(padding=12, border_radius=14, bgcolor="#1C1C1E", content=ft.Column(spacing=6, controls=[
+            ]), ft.Container(padding=pad(10, 8, 10, 8), border_radius=12, bgcolor=BG_SURFACE, alignment=ft.alignment.center, on_click=lambda e: (state.__setitem__("archive_return_screen", "tp_settings"), open_screen("msg_archive")), content=txt("Открыть архив удалённых и изменённых", size=12, color=ACCENT_SOFT, weight=ft.FontWeight.BOLD)), ft.Container(padding=12, border_radius=14, bgcolor="#1C1C1E", content=ft.Column(spacing=6, controls=[
                 ft.Container(padding=pad(10, 7, 10, 7), border_radius=10, bgcolor="#1b3326" if state["auto_save"] else BG_INPUT, on_click=lambda e: (state.__setitem__("auto_save", not state["auto_save"]), persist(), open_screen("tp_settings")), content=txt(f"Сохранять все медиа: {'ВКЛ' if state['auto_save'] else 'ВЫКЛ'}", size=12, weight=ft.FontWeight.BOLD)),
                 d_lbl, ft.Slider(min=0, max=60, divisions=12, value=state["arch_days"], active_color=ACCENT, on_change=lambda e: (state.__setitem__("arch_days", int(round(e.control.value))), setattr(d_lbl, "value", f"Очищать архив старше: {state['arch_days']} дн." if state["arch_days"] else "Очищать старше: Никогда"), persist(), upd())), 
                 m_lbl, ft.Slider(min=100, max=3000, divisions=29, value=state["arch_mb"], active_color=ACCENT, on_change=lambda e: (state.__setitem__("arch_mb", int(round(e.control.value / 100) * 100)), setattr(m_lbl, "value", f"Лимит папки архива: {state['arch_mb']} МБ"), persist(), upd())),
@@ -2443,7 +2602,7 @@ async def main(page: ft.Page):
     nav_tab_slots = {}
 
     def build_bottom_nav():
-        unread_total = sum(int(getattr(d, "unread_count", 0) or 0) for d in state["dialogs_main"])
+        unread_total = sum(int(getattr(d, "unread_count", 0) or 0) for d in state["dialogs_main"] if d.id not in state.get("archived_ids", set()))
         me = state.get("me")
         me_name = " ".join(filter(None, [getattr(me, "first_name", ""), getattr(me, "last_name", "")])) or "Я"
         mini_avatar = make_avatar(getattr(me, "id", 0), me_name, 26)
@@ -2504,13 +2663,11 @@ async def main(page: ft.Page):
         ft.Container(left=0, right=0, top=0, bgcolor=None, content=ft.Column(spacing=6, controls=[
             ft.Container(padding=pad(16, get_top_inset(page), 16, 2), content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
                 glass_pill(txt("Изм.", size=13, color=TEXT_MAIN), padding=pad(14, 8, 14, 8), on_click=lambda e: asyncio.create_task(load_dialogs()), radius=22),
-                ft.Row(spacing=6, vertical_alignment=ft.CrossAxisAlignment.END, controls=[txt("Чаты", size=17, weight=ft.FontWeight.BOLD), txt("1.2.28", size=10, color="#6E6E73")]),
+                ft.Row(spacing=6, vertical_alignment=ft.CrossAxisAlignment.END, controls=[txt("Чаты", size=17, weight=ft.FontWeight.BOLD), txt("1.2.29", size=10, color="#6E6E73")]),
                 ft.Row(spacing=8, controls=[
-                    glass_pill(txt("⌕", size=19, color=TEXT_MAIN), padding=pad(12, 6, 12, 6), on_click=lambda e: setattr(search_field, "focus", True), radius=22),
                     ft.Container(width=36, height=36, border_radius=18, bgcolor=ACCENT_SOFT, alignment=ft.alignment.center, on_click=lambda e: open_screen("ai"), content=txt("＋", size=20, color="#ffffff")),
                 ]),
             ])),
-            ft.Container(padding=pad(14, 0, 14, 4), content=search_field),
         ])),
     ])
 
@@ -2630,6 +2787,8 @@ async def main(page: ft.Page):
                 top = build_ai_screen()
             elif sc == "archive":
                 top = build_archive_screen()
+            elif sc == "msg_archive":
+                top = build_message_archive_screen()
             elif sc == "tp_settings":
                 top = build_telepulse_settings_screen()
             elif sc == "settings_detail":
@@ -2638,9 +2797,18 @@ async def main(page: ft.Page):
                 top = build_settings_screen()
             root_slot.content = ft.Stack(expand=True, controls=[
                 ft.Container(expand=True, content=top),
-                *([ft.Container(left=14, right=14, bottom=18, height=68, content=build_bottom_nav())] if not (sc == "news" and state.get("news_expanded")) else []),
+                ft.Container(
+                    left=14, right=14, bottom=18, height=68,
+                    visible=sc in ("calls", "news", "chats", "settings") and not (sc == "news" and state.get("news_expanded")),
+                    content=build_bottom_nav(),
+                ),
             ])
         upd()
+
+    def open_message_archive():
+        state["archive_return_screen"] = state.get("screen") if state.get("screen") in ("tp_settings", "settings", "chat", "chats") else "tp_settings"
+        state["msg_archive_tab"] = state.get("msg_archive_tab", "deleted")
+        open_screen("msg_archive")
 
     # --- Слушатели Telethon (реалтайм при открытом приложении) ---
     def attach_listeners():
@@ -2651,6 +2819,9 @@ async def main(page: ft.Page):
         @client.on(events.NewMessage)
         async def on_new(event):
             try:
+                ev_chat = await event.get_chat()
+                ev_title = getattr(ev_chat, "title", None) or getattr(ev_chat, "first_name", None) or str(event.chat_id)
+                await save_archive_message(event.message, event.chat_id, ev_title, download_media=True)
                 if state["cid"] == event.chat_id and state["screen"] == "chat" and event.id not in state["rendered_ids"]:
                     await append_msg(event.message, True)
                     if not event.out:
@@ -2690,6 +2861,9 @@ async def main(page: ft.Page):
                                     add_tr("rx", os.path.getsize(p))
                                     db_upd_media(ev.chat_id, ev.id, p)
                                     db_save_media(c_t, p)
+                                    archived_path = archive_buffer.store_media(p, ev.chat_id, ev.id)
+                                    if archived_path:
+                                        archive_buffer.update_buffer_media(ev.chat_id, ev.id, archived_path, "media")
                         except Exception:
                             pass
                     asyncio.create_task(_bg())
@@ -2778,8 +2952,46 @@ async def main(page: ft.Page):
         @client.on(events.MessageDeleted)
         async def on_del(event):
             try:
-                if db_rec_deleted(event.chat_id, event.deleted_ids) and state["screen"] == "archive":
-                    open_screen("archive")
+                moved = archive_buffer.move_deleted_to_archive(event.chat_id, event.deleted_ids, archive_ttl_minutes())
+                state["deleted_ids"].update(int(r["msg_id"]) for r in moved)
+                db_rec_deleted(event.chat_id, event.deleted_ids)
+                if state.get("screen") == "chat":
+                    deleted_here = [int(r["msg_id"]) for r in moved if int(r.get("chat_id") or 0) == int(state.get("cid") or 0)]
+                    if event.chat_id == state.get("cid"):
+                        deleted_here.extend(int(mid) for mid in event.deleted_ids)
+                    for mid in set(deleted_here):
+                        slots = state.get("archive_status_slots", {}).get(int(mid))
+                        if slots:
+                            slots[0].visible = True
+                    if deleted_here:
+                        upd()
+                if state.get("screen") == "msg_archive":
+                    open_screen("msg_archive")
+            except Exception:
+                pass
+
+        @client.on(events.MessageEdited)
+        async def on_edit(event):
+            try:
+                msg = event.message
+                cid = int(event.chat_id or 0)
+                existing = None
+                with archive_buffer._conn() as con:
+                    existing = con.execute("SELECT text FROM buffer_messages WHERE chat_id=? AND msg_id=?", (cid, int(msg.id))).fetchone()
+                old_text = existing[0] if existing else ""
+                if existing and old_text != (msg.message or ""):
+                    archive_buffer.mark_edited(cid, int(msg.id), msg.message or "", archive_ttl_minutes())
+                await save_archive_message(msg, cid, state.get("ctitle") if state.get("cid") == cid else None)
+                slots = state.get("archive_status_slots", {}).get(int(msg.id)) if state.get("cid") == cid else None
+                if slots:
+                    status = archive_buffer.get_message_status(cid, int(msg.id))
+                    slots[1].visible = bool(status.get("edited"))
+                    state["edited_old"][int(msg.id)] = status.get("edited")
+                    upd()
+                    if state.get("sel_dlg"):
+                        asyncio.create_task(open_chat(state["sel_dlg"]))
+                if state.get("screen") == "msg_archive":
+                    open_screen("msg_archive")
             except Exception:
                 pass
 
@@ -2795,6 +3007,7 @@ async def main(page: ft.Page):
         attach_listeners()
         open_screen("chats")
         asyncio.create_task(load_dialogs())
+        asyncio.create_task(sync_archive_all())
         asyncio.create_task(asyncio.to_thread(prune_dir, MEDIA_DIR, state["arch_days"], state["arch_mb"]))
 
     # --- Экран входа (Номер телефона + Код + 2FA — удобно на iPhone) ---
