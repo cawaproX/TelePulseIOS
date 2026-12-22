@@ -652,7 +652,25 @@ async def main(page: ft.Page):
         except Exception:
             pass
 
-    msgs_col = ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=6, on_scroll=lambda e: blur_chat_input())
+    chat_scroll_state = {"up": False, "unread": 0}
+
+    def on_messages_scroll(e):
+        blur_chat_input()
+        try:
+            pixels = float(getattr(e, "pixels", 0) or 0)
+            max_extent = float(getattr(e, "max_scroll_extent", 0) or 0)
+            chat_scroll_state["up"] = max_extent - pixels > 48
+            jump_to_bottom_btn.visible = chat_scroll_state["up"]
+            if jump_to_bottom_btn.visible:
+                _set_jump_badge(chat_scroll_state["unread"])
+            else:
+                chat_scroll_state["unread"] = 0
+                _set_jump_badge(0)
+            upd()
+        except Exception:
+            pass
+
+    msgs_col = ft.Column(expand=True, scroll=ft.ScrollMode.AUTO, spacing=6, on_scroll=on_messages_scroll)
 
     def apply_wp(path):
         if path and os.path.exists(path) and os.path.getsize(path) > 0:
@@ -739,7 +757,7 @@ async def main(page: ft.Page):
     async def scroll_bottom():
         await asyncio.sleep(0.06)
         try:
-            r = msgs_col.scroll_to(offset=-1, duration=0)
+            r = msgs_col.scroll_to(offset=-1, duration=300)
             if inspect.isawaitable(r): await r
         except Exception:
             try:
@@ -753,18 +771,33 @@ async def main(page: ft.Page):
         c = db_get_tr(cid, msg.id)
         if c: return c
         key = (cfg.get("gemini_key") or "").strip()
-        if not key: raise RuntimeError("Укажи Gemini API Key в Настройках")
         ext, mime = (".ogg", "audio/ogg") if kind == "voice" else (".mp4", "video/mp4")
         p = os.path.join(CACHE_DIR, f"m_{cid}_{msg.id}{ext}")
-        if not os.path.exists(p) or os.path.getsize(p) == 0:
-            dl = await state["tg"].download_media(msg, file=p)
-            if not dl: raise RuntimeError("Не удалось скачать файл")
-            p = dl
-            add_tr("rx", os.path.getsize(p))
-        tr = await asyncio.to_thread(ask_gemini_sync, key, "Сделай точную дословную расшифровку речи без вступлений и пояснений — только текст.", p, mime, add_tr)
-        tr = tr.strip()
-        db_save_tr(cid, msg.id, tr)
-        return tr
+        file_type = getattr(getattr(msg, "file", None), "mime_type", None) or mime
+        if not key:
+            raise RuntimeError(f"Расшифровка не отправлена: нет Gemini API Key; тип={file_type}, байт=0")
+        try:
+            if not os.path.exists(p) or os.path.getsize(p) == 0:
+                dl = await state["tg"].download_media(msg, file=p)
+                if not dl: raise RuntimeError("Telegram вернул пустой путь при скачивании")
+                p = dl
+                add_tr("rx", os.path.getsize(p))
+            size = os.path.getsize(p) if os.path.exists(p) else 0
+            if not size:
+                raise RuntimeError("скачанный файл пуст или отсутствует")
+            file_type = getattr(getattr(msg, "file", None), "mime_type", None) or mime
+            tr = await asyncio.to_thread(ask_gemini_sync, key, "Сделай точную дословную расшифровку речи без вступлений и пояснений — только текст.", p, mime, add_tr)
+            tr = (tr or "").strip()
+            if tr.startswith("Ошибка расшифровки:") or tr.startswith("[ИИ] Расшифровка"):
+                raise RuntimeError(tr[:180])
+            if not tr:
+                raise RuntimeError("модель вернула пустой ответ")
+            db_save_tr(cid, msg.id, tr)
+            return tr
+        except Exception as ex:
+            try: size = os.path.getsize(p) if os.path.exists(p) else 0
+            except Exception: size = 0
+            raise RuntimeError(f"Расшифровка: тип={file_type}, байт={size}; {str(ex)[:180]}") from ex
 
     async def transcribe_ui(cid, msg, box, lbl, kind="voice"):
         box.visible = True
@@ -775,8 +808,71 @@ async def main(page: ft.Page):
             lbl.value = f"📝 {t}"
             toast("Расшифровка готова", "#4ade80")
         except Exception as ex:
-            lbl.value = f"❌ {ex}"
+            lbl.value = f"❌ {str(ex)[:220]}"
         upd()
+
+    voice_players = {}
+
+    async def toggle_voice_playback(cid, msg, status_lbl, progress, play_btn):
+        try:
+            audio_cls = getattr(ft, "Audio", None)
+            if audio_cls is None:
+                try:
+                    from flet_audio import Audio as audio_cls
+                except Exception:
+                    status_lbl.value = "Плеер ГС недоступен в этой сборке"
+                    upd()
+                    return
+            path = os.path.join(CACHE_DIR, f"voice_{cid}_{msg.id}.ogg")
+            player_key = (cid, msg.id)
+            player_info = voice_players.get(player_key)
+            if player_info:
+                player = player_info["player"]
+                if player_info["playing"]:
+                    result = player.pause()
+                    if inspect.isawaitable(result): await result
+                    player_info["playing"] = False
+                    play_btn.value = "▶"
+                    status_lbl.value = "Пауза"
+                    upd()
+                    return
+                result = player.play()
+                if inspect.isawaitable(result): await result
+                player_info["playing"] = True
+                play_btn.value = "⏸"
+                status_lbl.value = "Воспроизведение"
+                upd()
+                return
+            status_lbl.value = "Загружаю голосовое…"
+            upd()
+            if not os.path.exists(path) or os.path.getsize(path) == 0:
+                downloaded = await state["tg"].download_media(msg, file=path)
+                if not downloaded or not os.path.exists(path) or os.path.getsize(path) == 0:
+                    raise RuntimeError("Telegram не вернул аудиофайл")
+                add_tr("rx", os.path.getsize(path))
+            duration = max(1, int(getattr(getattr(msg, "file", None), "duration", 0) or 0))
+            def on_audio_position(e):
+                try:
+                    pos = float(getattr(e, "data", 0) or 0) / 1000.0
+                    progress.value = max(0.0, min(1.0, pos / duration))
+                    status_lbl.value = f"{fmt_dur(pos)} / {fmt_dur(duration)}"
+                    upd()
+                except Exception:
+                    pass
+            player = audio_cls(src=path, autoplay=False)
+            try: player.on_position_changed = on_audio_position
+            except Exception: pass
+            page.overlay.append(player)
+            voice_players[player_key] = {"player": player, "playing": True}
+            play_btn.value = "⏸"
+            status_lbl.value = "Воспроизведение"
+            result = player.play()
+            if inspect.isawaitable(result): await result
+            upd()
+        except Exception as ex:
+            status_lbl.value = f"Не удалось воспроизвести: {str(ex)[:130]}"
+            play_btn.value = "▶"
+            upd()
 
     # --- Умная генерация ответа (персональный контекст чата + общий стиль + реплай-фокус + связка) ---
     async def generate_reply(chat_ent, chat_title, cid):
@@ -1057,7 +1153,7 @@ async def main(page: ft.Page):
                 if os.path.exists(p): add_tr("rx", os.path.getsize(p))
             open_img_viewer(p)
         elif m.video_note:
-            p = os.path.join(tempfile.gettempdir(), f"telepulse_circle_{state['cid']}_{m.id}.mp4")
+            p = os.path.join(CACHE_DIR, f"telepulse_circle_{state['cid']}_{m.id}.mp4")
             try:
                 if not os.path.exists(p) or os.path.getsize(p) == 0:
                     toast("⏳ Загружаю видеосообщение...", ACCENT_SOFT)
@@ -1067,22 +1163,35 @@ async def main(page: ft.Page):
                     toast("Не удалось загрузить видеосообщение", "#FF453A")
                     return
                 video_cls = getattr(ft, "Video", None)
-                if video_cls is not None:
-                    try:
-                        video = video_cls(src=p, autoplay=True, show_controls=True, expand=True)
-                        viewer_img_slot.content = video
-                        viewer_overlay.visible = True
-                        upd()
-                        return
-                    except Exception:
-                        pass
+                if video_cls is None:
+                    toast("Встроенный видеоплеер недоступен в этой сборке", "#FF453A")
+                    return
                 try:
-                    page.launch_url("file://" + os.path.abspath(p))
+                    video = video_cls(src=p, autoplay=True, show_controls=True, expand=True)
+                except Exception as ex:
+                    toast(f"Встроенный видеоплеер недоступен: {str(ex)[:120]}", "#FF453A")
+                    return
+                dialog = ft.AlertDialog(
+                    modal=True,
+                    title=txt("Видеосообщение", size=16, weight=ft.FontWeight.BOLD),
+                    content=ft.Container(width=320, height=360, alignment=ft.alignment.center, content=ft.Container(width=300, height=300, border_radius=150, clip_behavior=ft.ClipBehavior.ANTI_ALIAS, content=video)),
+                    actions=[],
+                )
+                def close_circle_dialog(e):
+                    try:
+                        page.close(dialog)
+                    except Exception:
+                        dialog.open = False
+                        upd()
+                dialog.actions = [ft.TextButton("Закрыть", on_click=close_circle_dialog)]
+                try:
+                    page.open(dialog)
                 except Exception:
-                    page.launch_url(os.path.abspath(p))
-                toast("Открываю видеосообщение", ACCENT_SOFT)
+                    page.dialog = dialog
+                    dialog.open = True
+                    upd()
             except Exception as ex:
-                toast(f"Видео: {ex}", "#FF453A")
+                toast(f"Видео: {str(ex)[:160]}", "#FF453A")
         else:
             toast("Для голосовых сообщений нажми Aa для расшифровки", TEXT_SUB)
 
@@ -1204,10 +1313,19 @@ async def main(page: ft.Page):
             trl.no_wrap = False
             trb = ft.Container(width=245, visible=bool(ctr), padding=pad(8, 5, 8, 5), border_radius=8, bgcolor="#26000000" if io else "#121214", content=trl)
             state["tr_slots"][m.id] = (trb, trl)
-            parts.append(ft.Row(spacing=8, tight=True, controls=[
-                ft.Container(width=34, height=34, border_radius=17, bgcolor="#ffffff" if io else ACCENT, alignment=ft.alignment.center, content=txt("🎤", size=14)),
-                ft.Column(spacing=1, controls=[txt("▁▃▆▄█▆▃▅▂▆▄", size=11, color="#ffffff" if io else ACCENT_SOFT), txt(f"Голосовое • {dur}", size=11, color=sub_c)]),
-                ft.Container(padding=pad(8, 5, 8, 5), border_radius=10, bgcolor="#30ffffff" if io else "#4a1936", on_click=lambda e: asyncio.create_task(transcribe_ui(cid, m, trb, trl, "voice")), content=txt("Aa", size=11, color="#ffffff" if io else ACCENT_SOFT, weight=ft.FontWeight.BOLD)),
+            voice_status = txt("", size=10, color=TEXT_SUB)
+            voice_progress = ft.ProgressBar(value=0, width=175, bar_height=3, color=ACCENT_SOFT, bgcolor="#33444444")
+            voice_play = txt("▶", size=14, color="#ffffff")
+            play_button = ft.Container(width=30, height=30, border_radius=15, bgcolor="#30ffffff" if io else "#4a1936", alignment=ft.alignment.center, on_click=lambda e, _cid=cid, _m=m, _st=voice_status, _pr=voice_progress, _pb=voice_play: asyncio.create_task(toggle_voice_playback(_cid, _m, _st, _pr, _pb)), content=voice_play)
+            parts.append(ft.Column(spacing=4, controls=[
+                ft.Row(spacing=8, tight=True, controls=[
+                    play_button,
+                    ft.Container(width=34, height=34, border_radius=17, bgcolor="#ffffff" if io else ACCENT, alignment=ft.alignment.center, content=txt("🎤", size=14)),
+                    ft.Column(spacing=1, controls=[txt("▁▃▆▄█▆▃▅▂▆▄", size=11, color="#ffffff" if io else ACCENT_SOFT), txt(f"Голосовое • {dur}", size=11, color=sub_c)]),
+                    ft.Container(padding=pad(8, 5, 8, 5), border_radius=10, bgcolor="#30ffffff" if io else "#4a1936", on_click=lambda e, _cid=cid, _m=m, _box=trb, _lbl=trl: asyncio.create_task(transcribe_ui(_cid, _m, _box, _lbl, "voice")), content=txt("Aa", size=11, color="#ffffff" if io else ACCENT_SOFT, weight=ft.FontWeight.BOLD)),
+                ]),
+                voice_progress,
+                voice_status,
             ]))
             parts.append(trb)
         elif m.photo:
@@ -1327,6 +1445,9 @@ async def main(page: ft.Page):
         await save_archive_message(m, state.get("cid"), state.get("ctitle"), download_media=True)
         state["rendered_ids"].add(m.id)
         state["msgs"].append(m)
+        if not getattr(m, "out", False) and state.get("screen") == "chat" and chat_scroll_state["up"]:
+            chat_scroll_state["unread"] += 1
+            _set_jump_badge(chat_scroll_state["unread"])
         cid = state["cid"]
         pend = []
         pos = len(msgs_col.controls) - 1 if (msgs_col.controls and msgs_col.controls[-1] is bottom_anchor) else len(msgs_col.controls)
@@ -1461,6 +1582,10 @@ async def main(page: ft.Page):
             toast(f"⚠️ Прочтение: {ex}", "#fbbf24")
 
     async def open_chat(dialog):
+        chat_scroll_state["up"] = False
+        chat_scroll_state["unread"] = 0
+        jump_to_bottom_btn.visible = False
+        _set_jump_badge(0)
         state["chat_seq"] += 1
         seq = state["chat_seq"]
         state["sel_dlg"], state["chat"], state["cid"], state["ctitle"] = dialog, dialog.entity, dialog.id, dialog.name or "Чат"
@@ -1492,7 +1617,7 @@ async def main(page: ft.Page):
 
         msgs_col.controls.clear()
         loading_msg = txt("⏳ Загружаю сообщения...", size=13, color=TEXT_SUB)
-        loading_indicator = ft.Container(content=loading_msg, top=get_top_inset(page))
+        loading_indicator = ft.Container(content=loading_msg)
         msgs_col.controls.append(loading_indicator)
         upd()
         try:
@@ -2683,18 +2808,42 @@ async def main(page: ft.Page):
     # --- Постоянные макеты экранов ---
     chats_screen_view = ft.Stack(expand=True, controls=[
         ft.Container(expand=True, content=chats_col),
-        ft.Container(left=0, right=0, top=0, bgcolor=None, content=ft.Column(spacing=6, controls=[
+        ft.Container(left=0, right=0, top=0, bgcolor=None, content=ft.Stack(controls=[
+            ft.Container(padding=pad(16, get_top_inset(page), 16, 2), content=ft.Row(alignment=ft.MainAxisAlignment.CENTER, controls=[
+                ft.Row(spacing=6, vertical_alignment=ft.CrossAxisAlignment.END, controls=[txt("Чаты", size=17, weight=ft.FontWeight.BOLD), txt("1.2.32", size=10, color="#6E6E73")]),
+            ])),
             ft.Container(padding=pad(16, get_top_inset(page), 16, 2), content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[
                 glass_pill(txt("Изм.", size=13, color=TEXT_MAIN), padding=pad(14, 8, 14, 8), on_click=lambda e: asyncio.create_task(load_dialogs()), radius=22),
-                ft.Row(spacing=6, vertical_alignment=ft.CrossAxisAlignment.END, controls=[txt("Чаты", size=17, weight=ft.FontWeight.BOLD), txt("1.2.31", size=10, color="#6E6E73")]),
                 ft.Row(spacing=8, controls=[
+                    ft.Container(width=36, height=36, border_radius=18, bgcolor=ACCENT_SOFT, alignment=ft.alignment.center, on_click=lambda e: search_field.focus(), content=ft.Icon(ft.Icons.SEARCH, size=18, color="#ffffff")),
                     ft.Container(width=36, height=36, border_radius=18, bgcolor=ACCENT_SOFT, alignment=ft.alignment.center, on_click=lambda e: open_screen("ai"), content=txt("＋", size=20, color="#ffffff")),
                 ]),
             ])),
         ])),
     ])
 
-    chat_screen_view = ft.Column(expand=True, spacing=0, controls=[
+    jump_badge = ft.Container(
+        right=0, top=0, width=16, height=16, visible=False,
+        border_radius=8, bgcolor="#FF3B3B", alignment=ft.alignment.center,
+        content=txt("0", size=8, color="#ffffff", weight=ft.FontWeight.BOLD),
+    )
+
+    def _set_jump_badge(count):
+        jump_badge.visible = count > 0
+        if count > 0:
+            jump_badge.content.value = str(count) if count < 100 else "99+"
+
+    jump_to_bottom_btn = ft.Container(
+        right=14, bottom=82, width=42, height=42, visible=False,
+        border_radius=21, bgcolor="#B8202024", alignment=ft.alignment.center,
+        on_click=lambda e: asyncio.create_task(scroll_bottom()),
+        content=ft.Stack(width=42, height=42, alignment=ft.alignment.center, controls=[
+            ft.Icon(ft.Icons.KEYBOARD_ARROW_DOWN, size=24, color=TEXT_MAIN),
+            jump_badge,
+        ]),
+    )
+
+    chat_screen_view = ft.GestureDetector(on_horizontal_drag_end=lambda e: open_screen("chats") if (getattr(e, "primary_velocity", 0) or 0) > 250 else None, content=ft.Column(expand=True, spacing=0, controls=[
         ft.Container(expand=True, bgcolor=BG_OLED, content=ft.Stack(expand=True, controls=[
             ft.Container(left=0, right=0, top=0, bottom=0, padding=pad(10, 8, 10, 8), bgcolor=BG_OLED, content=msgs_col),
             ft.Container(left=12, right=12, top=get_top_inset(page), bgcolor=None, padding=pad(0, 0, 0, 8), content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[
@@ -2702,6 +2851,7 @@ async def main(page: ft.Page):
                 ft.Container(expand=True, alignment=ft.alignment.center, content=glass_pill(ft.Container(on_click=open_profile, content=ft.Column(spacing=1, horizontal_alignment=ft.CrossAxisAlignment.CENTER, controls=[hdr_title, hdr_sub])), padding=pad(12, 7, 12, 7), radius=24)),
                 ft.Row(spacing=5, tight=True, controls=[glass_pill(hdr_av, padding=pad(5, 5, 5, 5), on_click=open_profile, radius=24), hdr_cp_btn, hdr_tgt_btn, hdr_mode_btn]),
             ])),
+            jump_to_bottom_btn,
         ])), 
 
         sticker_panel,
@@ -2714,7 +2864,7 @@ async def main(page: ft.Page):
             ]), padding=pad(8, 2, 6, 2), radius=24, expand=True),
             composer_action,
         ])),
-    ])
+    ]))
 
     def show_settings_detail(title, kind="info"):
         state["settings_detail_title"] = title
@@ -2818,12 +2968,12 @@ async def main(page: ft.Page):
                 top = build_settings_detail_screen()
             else:
                 top = build_settings_screen()
+            nav_visible = sc in ("calls", "news", "chats", "settings") and not (sc == "news" and state.get("news_expanded"))
             root_slot.content = ft.Stack(expand=True, controls=[
                 ft.Container(expand=True, content=top),
                 ft.Container(
-                    left=14, right=14, bottom=18, height=68,
-                    visible=sc in ("calls", "news", "chats", "settings") and not (sc == "news" and state.get("news_expanded")),
-                    content=build_bottom_nav(),
+                    left=14, right=14, bottom=18, height=68, visible=nav_visible,
+                    content=build_bottom_nav() if nav_visible else ft.Container(),
                 ),
             ])
         upd()
@@ -2846,7 +2996,7 @@ async def main(page: ft.Page):
                 ev_title = getattr(ev_chat, "title", None) or getattr(ev_chat, "first_name", None) or str(event.chat_id)
                 await save_archive_message(event.message, event.chat_id, ev_title, download_media=True)
                 if state["cid"] == event.chat_id and state["screen"] == "chat" and event.id not in state["rendered_ids"]:
-                    await append_msg(event.message, True)
+                    await append_msg(event.message, not chat_scroll_state["up"])
                     if not event.out:
                         asyncio.create_task(_mark_chat_read(event.chat_id, event.id, state.get("sel_dlg")))
 
